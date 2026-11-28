@@ -57,7 +57,7 @@ mod tests {
         fs::create_dir_all(&frames_dir).unwrap();
 
         let mut img = vec![0u8; 640 * 360 * 4];
-        for (i, chunk) in img.chunks_exact_mut(4).enumerate() {
+        for (i, chunk) in img.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             chunk[0] = (i % 255) as u8;
             chunk[1] = 110;
             chunk[2] = 200;

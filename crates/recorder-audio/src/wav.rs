@@ -380,23 +380,31 @@ pub fn read_wav_bytes(bytes: &[u8]) -> Result<AudioBuffer, AudioError> {
 
     let samples = match (audio_format, bits_per_sample) {
         (1, 16) => data
-            .chunks_exact(2)
-            .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0)
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|c| f32::from(i16::from_le_bytes(*c)) / 32768.0)
             .collect(),
         (1, 24) => data
-            .chunks_exact(3)
+            .as_chunks::<3>()
+            .0
+            .iter()
             .map(|c| {
                 let raw = (i32::from(c[2]) << 24 | i32::from(c[1]) << 16 | i32::from(c[0]) << 8) >> 8;
                 raw as f32 / 8_388_608.0
             })
             .collect(),
         (1, 32) => data
-            .chunks_exact(4)
-            .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0)
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| i32::from_le_bytes(*c) as f32 / 2_147_483_648.0)
             .collect(),
         (3, 32) => data
-            .chunks_exact(4)
-            .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .map(|c| f32::from_le_bytes(*c))
             .collect(),
         _ => {
             return Err(AudioError::WavFormat(format!(

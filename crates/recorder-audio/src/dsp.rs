@@ -150,8 +150,8 @@ pub fn measure_integrated_lufs(buffer: &AudioBuffer) -> Result<f64, AudioError> 
     if frame_count >= min_frames {
         ebu.add_frames_f32(&buffer.samples)
             .map_err(|e| AudioError::Loudness(format!("EbuR128 add_frames_f32 failed: {e}")))?;
-    } else if frame_count > 0 {
-        let repeats = (min_frames / frame_count) + 1;
+    } else if let Some(quotient) = min_frames.checked_div(frame_count) {
+        let repeats = quotient + 1;
         for _ in 0..repeats {
             ebu.add_frames_f32(&buffer.samples)
                 .map_err(|e| AudioError::Loudness(format!("EbuR128 add_frames_f32 failed: {e}")))?;

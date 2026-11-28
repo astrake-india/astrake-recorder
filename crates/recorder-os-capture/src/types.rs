@@ -140,7 +140,7 @@ impl CaptureFrame {
     pub fn encode_jpeg(&self, quality: u8) -> Result<Vec<u8>, OsCaptureError> {
         let rgba = self.to_rgba8()?;
         let mut rgb = Vec::with_capacity((self.width as usize) * (self.height as usize) * 3);
-        for px in rgba.chunks_exact(4) {
+        for px in rgba.as_chunks::<4>().0 {
             rgb.extend_from_slice(&px[0..3]);
         }
         let img = RgbImage::from_raw(self.width, self.height, rgb)
@@ -170,7 +170,7 @@ pub trait OsWindowCapturer: Send {
 }
 
 pub fn bgra_to_rgba(src: &[u8], dst: &mut [u8]) {
-    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
+    for (s, d) in src.as_chunks::<4>().0.iter().zip(dst.as_chunks_mut::<4>().0) {
         d[0] = s[2];
         d[1] = s[1];
         d[2] = s[0];

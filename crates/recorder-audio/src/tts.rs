@@ -222,8 +222,13 @@ fn load_voice_style_vector(
         let pack_count = bytes.len() / stride_bytes;
         let row_idx = token_count.min(pack_count.saturating_sub(1));
         let start = row_idx * stride_bytes;
-        for (i, chunk) in bytes[start..start + stride_bytes].chunks_exact(4).enumerate() {
-            style[i] = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+        for (i, chunk) in bytes[start..start + stride_bytes]
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .enumerate()
+        {
+            style[i] = f32::from_le_bytes(*chunk);
         }
     } else if !voice_id.is_empty() {
         // Deterministic seed for tiny stub voice files in tests.
