@@ -1,0 +1,11 @@
+{
+  "name": "@astrake/recorder-core-win32-x64-msvc",
+  "version": "0.0.0",
+  "description": "Prebuilt native binary for @astrake/recorder on Windows x64 MSVC",
+  "license": "MIT",
+  "author": "Astrake India",
+  "os": ["win32"],
+  "cpu": ["x64"],
+  "main": "astrake-recorder-core.win32-x64-msvc.node",
+  "files": ["*.node", "README.md", "LICENSE"]
+}

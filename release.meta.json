@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "productName": "@astrake/recorder",
+  "version": "0.0.0",
+  "stage": "internal-development",
+  "license": "MIT",
+  "author": "Astrake India",
+  "repositoryUrl": null,
+  "homepage": null,
+  "npmRegistry": null,
+  "npmAccess": null,
+  "nativeTargets": [
+    "win32-x64-msvc",
+    "linux-x64-gnu",
+    "linux-arm64-gnu",
+    "darwin-arm64",
+    "darwin-x64"
+  ]
+}

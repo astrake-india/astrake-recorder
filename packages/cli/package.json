@@ -1,0 +1,42 @@
+{
+  "name": "@astrake/recorder-cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "astrake-recorder": "./dist/bin.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup src/index.ts src/bin.ts --format esm,cjs --dts --clean",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src test",
+    "test": "bun test --timeout 60000 && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@astrake/recorder-ai": "workspace:*",
+    "@astrake/recorder-capture-desktop": "workspace:*",
+    "@astrake/recorder-capture-mobile": "workspace:*",
+    "@astrake/recorder-capture-web": "workspace:*",
+    "@astrake/recorder-emitters": "workspace:*",
+    "@astrake/recorder-mcp": "workspace:*",
+    "@astrake/recorder-native-bridge": "workspace:*",
+    "@astrake/recorder-shared": "workspace:*",
+    "@astrake/recorder-trace-importer": "workspace:*"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.2"
+  },
+  "author": "Astrake India"
+}

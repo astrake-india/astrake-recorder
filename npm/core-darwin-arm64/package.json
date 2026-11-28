@@ -1,0 +1,11 @@
+{
+  "name": "@astrake/recorder-core-darwin-arm64",
+  "version": "0.0.0",
+  "description": "Prebuilt native binary for @astrake/recorder on macOS arm64",
+  "license": "MIT",
+  "author": "Astrake India",
+  "os": ["darwin"],
+  "cpu": ["arm64"],
+  "main": "astrake-recorder-core.darwin-arm64.node",
+  "files": ["*.node", "README.md", "LICENSE"]
+}

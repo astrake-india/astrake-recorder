@@ -1,0 +1,19 @@
+# `@astrake/recorder`
+
+Headless studio-grade software demo, SOP, interactive walkthrough, SCORM/xAPI, and multi-aspect product video SDK powered by `.fscene` v1 and a Rust/FFmpeg native compositor.
+
+## Subpath Exports
+
+- `@astrake/recorder` — Primary facade (`recordWebSession`, `renderScene`, `renderMultiAspect`, `WorkflowOrchestrator`, `fromPlaywrightTrace`, emitters, and `.fscene` schemas)
+- `@astrake/recorder/playwright` — Playwright trace importer (`fromPlaywrightTrace`) and `withStudioCapture`
+- `@astrake/recorder/adapters` — Web, Desktop (Electron/Tauri/OS window), Mobile (Android/iOS), and native bridge bindings
+- `@astrake/recorder/emitters` — `emitVideoSuite`, `emitSopGuide`, `emitInteractiveEmbed`, `emitScormPackage`
+- `@astrake/recorder/ai` — Local CPU ONNX `ModelManager`, `LocalKokoroTtsProvider`, `LocalMoonshineAsrProvider`, captions, and script localization
+- `@astrake/recorder/orchestrator` — `WorkflowOrchestrator`, `RenderPool`, host concurrency auto-tuning, and `PolicyGate`
+- `@astrake/recorder/mcp` — `createMcpServer`, `startMcpStdioServer`, `collectDoctorReport`, `narrateSceneBundle`
+- `@astrake/recorder/presets` — `rekaUiPreset`, `ionicVuePreset`, `genericWebPreset`, `DEFAULT_CALM_TRAINING_PACING`, `DEFAULT_BRAND_KIT`
+
+## CLI & MCP Binaries
+
+- `astrake-recorder` (`record`, `render`, `trace`, `emit`, `models <pull|verify|list|clean>`, `mcp`, `doctor`, `--version`)
+- `astrake-recorder-mcp` (stdio MCP server)

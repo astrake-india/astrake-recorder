@@ -1,0 +1,27 @@
+[workspace]
+resolver = "2"
+members = [
+  "crates/recorder-core",
+  "crates/recorder-audio",
+  "crates/recorder-encode",
+  "crates/recorder-os-capture",
+  "crates/recorder-napi",
+]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+authors = ["Astrake India"]
+
+[workspace.dependencies]
+recorder-core = { path = "crates/recorder-core" }
+recorder-audio = { path = "crates/recorder-audio" }
+recorder-encode = { path = "crates/recorder-encode" }
+recorder-os-capture = { path = "crates/recorder-os-capture" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = "symbols"
+panic = "abort"

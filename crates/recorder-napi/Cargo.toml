@@ -1,0 +1,29 @@
+[package]
+name = "recorder-napi"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+
+[features]
+default = []
+commercial-gate = ["recorder-core/commercial-gate"]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+napi = { version = "2", default-features = false, features = ["async", "napi8", "serde-json"] }
+napi-derive = "2"
+recorder-audio = { workspace = true }
+recorder-core = { workspace = true }
+recorder-encode = { workspace = true }
+recorder-os-capture = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+[build-dependencies]
+napi-build = "2"
+
+[dev-dependencies]
+tempfile = "3"

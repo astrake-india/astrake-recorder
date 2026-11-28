@@ -1,0 +1,92 @@
+{
+  "name": "@astrake/recorder",
+  "version": "0.0.0",
+  "description": "Headless studio-grade software demo, SOP, SCORM, and product video SDK",
+  "license": "MIT",
+  "author": "Astrake India",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "bin": {
+    "astrake-recorder": "./dist/bin/cli.js",
+    "astrake-recorder-mcp": "./dist/bin/mcp.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    },
+    "./playwright": {
+      "types": "./dist/playwright.d.ts",
+      "import": "./dist/playwright.js",
+      "require": "./dist/playwright.cjs"
+    },
+    "./adapters": {
+      "types": "./dist/adapters.d.ts",
+      "import": "./dist/adapters.js",
+      "require": "./dist/adapters.cjs"
+    },
+    "./emitters": {
+      "types": "./dist/emitters.d.ts",
+      "import": "./dist/emitters.js",
+      "require": "./dist/emitters.cjs"
+    },
+    "./ai": {
+      "types": "./dist/ai.d.ts",
+      "import": "./dist/ai.js",
+      "require": "./dist/ai.cjs"
+    },
+    "./orchestrator": {
+      "types": "./dist/orchestrator.d.ts",
+      "import": "./dist/orchestrator.js",
+      "require": "./dist/orchestrator.cjs"
+    },
+    "./mcp": {
+      "types": "./dist/mcp.d.ts",
+      "import": "./dist/mcp.js",
+      "require": "./dist/mcp.cjs"
+    },
+    "./presets": {
+      "types": "./dist/presets.d.ts",
+      "import": "./dist/presets.js",
+      "require": "./dist/presets.cjs"
+    }
+  },
+  "files": ["dist", "README.md", "LICENSE"],
+  "scripts": {
+    "build": "tsup",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src test tsup.config.ts",
+    "test": "bun test --timeout 120000 && node --test test/*.test.mjs",
+    "prepublishOnly": "node ../../scripts/check-release-ready.mjs"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.27.1",
+    "fflate": "^0.8.2",
+    "playwright": "^1.52.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@astrake/recorder-ai": "workspace:*",
+    "@astrake/recorder-capture-desktop": "workspace:*",
+    "@astrake/recorder-capture-mobile": "workspace:*",
+    "@astrake/recorder-capture-web": "workspace:*",
+    "@astrake/recorder-cli": "workspace:*",
+    "@astrake/recorder-emitters": "workspace:*",
+    "@astrake/recorder-mcp": "workspace:*",
+    "@astrake/recorder-native-bridge": "workspace:*",
+    "@astrake/recorder-orchestrator": "workspace:*",
+    "@astrake/recorder-shared": "workspace:*",
+    "@astrake/recorder-trace-importer": "workspace:*",
+    "@astrake/recorder-fixture-demo-app": "workspace:*"
+  },
+  "optionalDependencies": {
+    "@astrake/recorder-core-win32-x64-msvc": "0.0.0",
+    "@astrake/recorder-core-linux-x64-gnu": "0.0.0",
+    "@astrake/recorder-core-linux-arm64-gnu": "0.0.0",
+    "@astrake/recorder-core-darwin-arm64": "0.0.0",
+    "@astrake/recorder-core-darwin-x64": "0.0.0"
+  }
+}

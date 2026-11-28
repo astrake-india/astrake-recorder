@@ -1,0 +1,26 @@
+{
+  "$schema": "https://turbo.build/schema.json",
+  "ui": "tui",
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build"],
+      "inputs": ["src/**", "package.json", "tsconfig.json", "tsup.config.*"],
+      "outputs": ["dist/**"]
+    },
+    "typecheck": {
+      "dependsOn": ["^build"],
+      "inputs": ["src/**", "test/**", "package.json", "tsconfig.json"]
+    },
+    "lint": {
+      "inputs": ["src/**", "test/**", "package.json", "tsconfig.json"]
+    },
+    "test": {
+      "dependsOn": ["build"],
+      "inputs": ["src/**", "test/**", "package.json", "tsconfig.json"]
+    },
+    "native:build": {
+      "inputs": ["crates/**", "Cargo.toml", "Cargo.lock"],
+      "outputs": ["npm/*/*.node", "crates/recorder-napi/*.node"]
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "name": "astrake-recorder-monorepo",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "author": "Astrake India",
+  "packageManager": "bun@1.3.14",
+  "workspaces": ["packages/*", "npm/*", "fixtures/*"],
+  "scripts": {
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "biome check . && turbo run lint",
+    "lint:fix": "biome check --write .",
+    "test": "turbo run test",
+    "native:build": "turbo run native:build",
+    "version:sync": "node scripts/sync-version.mjs",
+    "version:check": "node scripts/check-version.mjs",
+    "meta:sync": "node scripts/sync-release-meta.mjs",
+    "check:release-ready": "node scripts/check-release-ready.mjs",
+    "audit:licenses": "node scripts/audit-licenses.mjs",
+    "verify:all": "bun run version:check && bun run audit:licenses && bun run lint && bun run typecheck && bun run build && bun run test && cargo check --workspace"
+  },
+  "devDependencies": {
+    "@biomejs/biome": "1.9.4",
+    "@types/node": "^22.13.0",
+    "tsup": "^8.4.0",
+    "turbo": "^2.5.0",
+    "typescript": "^5.7.3"
+  }
+}

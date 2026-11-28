@@ -1,0 +1,31 @@
+export {
+  createBrowserWorkerClient,
+  launchRecorderBrowser,
+  resolveChromiumLaunchOptions,
+  resolveNodeExecutable,
+  type BrowserWorkerClient,
+  type BrowserWorkerClientOptions,
+  type ChromiumLaunchOptions,
+} from "@astrake/recorder-capture-web";
+
+export {
+  buildTimelineCompressionPlan,
+  detectImageInfo,
+  fromPlaywrightTrace,
+  parsePlaywrightTraceEntries,
+  synthesizeCursorTrajectory,
+  synthesizeKeystrokesFromActions,
+  TRACE_IMPORTER_VERSION,
+  withStudioCapture,
+  type DetectedImageInfo,
+  type ParsedPlaywrightTrace,
+  type ParsedTraceAction,
+  type ParsedTraceFrame,
+  type PlaywrightTraceImportOptions,
+  type PlaywrightTraceImportResult,
+  type StudioCaptureResult,
+  type StudioCaptureSession,
+  type TimelineCompressionPlan,
+  type TimeSegment,
+  type WithStudioCaptureOptions,
+} from "@astrake/recorder-trace-importer";

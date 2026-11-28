@@ -1,0 +1,28 @@
+{
+  "name": "@astrake/recorder-native-bridge",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --shims --clean",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@astrake/recorder-shared": "workspace:*"
+  },
+  "author": "Astrake India"
+}

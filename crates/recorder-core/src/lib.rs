@@ -1,0 +1,324 @@
+pub mod brand_kit;
+pub mod camera;
+pub mod compositor;
+pub mod cursor;
+pub mod error;
+pub mod fscene;
+pub mod policy;
+pub mod text;
+
+pub use brand_kit::BrandKit;
+pub use camera::{CameraTimeline, CameraViewport, SpringConfig};
+pub use compositor::{
+    render_multi_aspect_streaming, RenderAspect, RenderSceneConfig, RenderSummary, StudioCompositor,
+};
+pub use error::CoreError;
+pub use fscene::{FSceneBundle, FSceneManifest, FSceneTimeline, FrameDecoder};
+pub use policy::{evaluate_policy, RenderPolicy};
+
+pub fn crate_version() -> &'static str {
+    env!("CARGO_PKG_VERSION")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+    use std::fs;
+    use tempfile::TempDir;
+
+    use crate::brand_kit::{CursorStyle, DeviceBezelKind};
+    use crate::fscene::{
+        DomRect, FSceneActionEvent, FSceneActionType, FSceneCaptionSegment, FSceneFrameEntry,
+        FSceneFrameFormat, FSceneKeystrokeEvent, FScenePointerSample, FScenePointerState,
+        FSceneTarget, FSceneTracks, FSceneViewport, FSceneWordTiming, FSCENE_SCHEMA_VERSION,
+    };
+
+    fn create_synthetic_bundle(dir: &TempDir) -> FSceneBundle {
+        let frames_dir = dir.path().join("frames");
+        fs::create_dir_all(&frames_dir).unwrap();
+
+        let mut frame_entries = Vec::new();
+        for i in 0..3 {
+            let mut img = image::RgbaImage::new(1280, 720);
+            for (x, y, px) in img.enumerate_pixels_mut() {
+                let r = ((x + i as u32 * 40) % 255) as u8;
+                let g = ((y + i as u32 * 25) % 255) as u8;
+                *px = image::Rgba([r, g, 140, 255]);
+            }
+            let rel = format!("frames/frame-{i:06}.png");
+            img.save(dir.path().join(&rel)).unwrap();
+            frame_entries.push(FSceneFrameEntry {
+                index: i as u64,
+                timestamp_ms: i as f64 * 250.0,
+                path: rel,
+                format: FSceneFrameFormat::Png,
+                width: 1280,
+                height: 720,
+                byte_size: None,
+                sha256: None,
+                monotonic_seq: Some(i as u64),
+            });
+        }
+
+        let manifest = FSceneManifest {
+            schema_version: FSCENE_SCHEMA_VERSION.to_string(),
+            producer_version: crate_version().to_string(),
+            session_id: "test-session".to_string(),
+            created_at: "2026-11-28T00:00:00Z".to_string(),
+            target: FSceneTarget {
+                kind: "web".to_string(),
+                title: Some("Astrake Demo".to_string()),
+                url: Some("https://app.astrake.local".to_string()),
+                app_id: None,
+                platform: None,
+                user_agent: None,
+            },
+            viewport: FSceneViewport {
+                width: 1280,
+                height: 720,
+                device_scale_factor: 1.0,
+            },
+            duration_ms: 800.0,
+            nominal_fps: 60.0,
+            frames: frame_entries,
+            tracks: FSceneTracks::default(),
+            capture_stats: None,
+        };
+
+        let mut captions = HashMap::new();
+        captions.insert(
+            "en-US".to_string(),
+            vec![FSceneCaptionSegment {
+                id: "cap-1".to_string(),
+                start_ms: 0.0,
+                end_ms: 800.0,
+                text: "Click New Project".to_string(),
+                words: Some(vec![
+                    FSceneWordTiming {
+                        word: "Click".to_string(),
+                        start_ms: 0.0,
+                        end_ms: 250.0,
+                        confidence: Some(0.99),
+                    },
+                    FSceneWordTiming {
+                        word: "New".to_string(),
+                        start_ms: 250.0,
+                        end_ms: 500.0,
+                        confidence: Some(0.99),
+                    },
+                    FSceneWordTiming {
+                        word: "Project".to_string(),
+                        start_ms: 500.0,
+                        end_ms: 800.0,
+                        confidence: Some(0.99),
+                    },
+                ]),
+            }],
+        );
+
+        let timeline = FSceneTimeline {
+            schema_version: FSCENE_SCHEMA_VERSION.to_string(),
+            pointer_samples: vec![
+                FScenePointerSample {
+                    timestamp_ms: 0.0,
+                    x: 200.0,
+                    y: 200.0,
+                    state: FScenePointerState::Move,
+                    button: None,
+                    target_rect: None,
+                },
+                FScenePointerSample {
+                    timestamp_ms: 300.0,
+                    x: 640.0,
+                    y: 360.0,
+                    state: FScenePointerState::Down,
+                    button: None,
+                    target_rect: None,
+                },
+                FScenePointerSample {
+                    timestamp_ms: 600.0,
+                    x: 900.0,
+                    y: 420.0,
+                    state: FScenePointerState::Move,
+                    button: None,
+                    target_rect: None,
+                },
+            ],
+            action_events: vec![
+                FSceneActionEvent {
+                    id: "act-1".to_string(),
+                    timestamp_ms: 250.0,
+                    end_timestamp_ms: None,
+                    action_type: FSceneActionType::Click,
+                    selector: Some("#new-project".to_string()),
+                    label: Some("New Project".to_string()),
+                    value: None,
+                    key: None,
+                    url: None,
+                    rect: Some(DomRect {
+                        x: 600.0,
+                        y: 340.0,
+                        width: 80.0,
+                        height: 40.0,
+                    }),
+                    a11y: None,
+                    pace_hint: None,
+                    metadata: None,
+                },
+                FSceneActionEvent {
+                    id: "chap-1".to_string(),
+                    timestamp_ms: 100.0,
+                    end_timestamp_ms: None,
+                    action_type: FSceneActionType::Chapter,
+                    selector: None,
+                    label: Some("Step 1: Create Project".to_string()),
+                    value: None,
+                    key: None,
+                    url: None,
+                    rect: None,
+                    a11y: None,
+                    pace_hint: None,
+                    metadata: None,
+                },
+            ],
+            keystrokes: vec![FSceneKeystrokeEvent {
+                timestamp_ms: 350.0,
+                key: "Control+k".to_string(),
+                code: None,
+                text: None,
+                masked: false,
+                target_rect: None,
+            }],
+            dom_rects: vec![],
+            narration_cues: vec![],
+            captions,
+        };
+
+        fs::write(
+            dir.path().join("manifest.json"),
+            serde_json::to_vec_pretty(&manifest).unwrap(),
+        )
+        .unwrap();
+        fs::write(
+            dir.path().join("timeline.json"),
+            serde_json::to_vec_pretty(&timeline).unwrap(),
+        )
+        .unwrap();
+
+        FSceneBundle::load(dir.path()).unwrap()
+    }
+
+    #[test]
+    fn internal_policy_is_unrestricted_by_default() {
+        let p = evaluate_policy();
+        assert_eq!(p.tier, "internal");
+        assert!(!p.watermark);
+        assert!(p.all_features_enabled);
+        assert_eq!(p.max_workers, None);
+    }
+
+    #[test]
+    fn spring_camera_clamps_bounds_and_zooms_out_on_navigate() {
+        let actions = vec![
+            FSceneActionEvent {
+                id: "a1".to_string(),
+                timestamp_ms: 200.0,
+                end_timestamp_ms: None,
+                action_type: FSceneActionType::Click,
+                selector: None,
+                label: None,
+                value: None,
+                key: None,
+                url: None,
+                rect: Some(DomRect {
+                    x: 10.0,
+                    y: 10.0,
+                    width: 20.0,
+                    height: 20.0,
+                }),
+                a11y: None,
+                pace_hint: None,
+                metadata: None,
+            },
+            FSceneActionEvent {
+                id: "nav".to_string(),
+                timestamp_ms: 600.0,
+                end_timestamp_ms: None,
+                action_type: FSceneActionType::Navigate,
+                selector: None,
+                label: None,
+                value: None,
+                key: None,
+                url: Some("/next".to_string()),
+                rect: None,
+                a11y: None,
+                pace_hint: None,
+                metadata: None,
+            },
+        ];
+        let cam = CameraTimeline::solve(
+            1280,
+            720,
+            2500.0,
+            60.0,
+            &actions,
+            &[],
+            SpringConfig::default(),
+            true,
+        );
+        let vp_zoomed = cam.viewport_at(400.0, 1920, 1080);
+        assert!(vp_zoomed.zoom > 1.05);
+        assert!(vp_zoomed.crop_x >= 0.0);
+        assert!(vp_zoomed.crop_y >= 0.0);
+        assert!(vp_zoomed.crop_x + vp_zoomed.crop_w <= 1280.01);
+        assert!(vp_zoomed.crop_y + vp_zoomed.crop_h <= 720.01);
+
+        let vp_after_nav = cam.viewport_at(2300.0, 1920, 1080);
+        assert!(vp_after_nav.zoom < 1.08);
+    }
+
+    #[test]
+    fn renders_multi_aspect_with_slates_bezel_cursor_and_captions() {
+        let tmp = TempDir::new().unwrap();
+        let bundle = create_synthetic_bundle(&tmp);
+        let mut brand = BrandKit::default();
+        brand.intro_slate.enabled = true;
+        brand.intro_slate.duration_ms = 200;
+        brand.outro_slate.enabled = true;
+        brand.outro_slate.duration_ms = 200;
+        brand.bezel.kind = DeviceBezelKind::MacosWindow;
+        brand.cursor.style = CursorStyle::Macos;
+        brand.captions.style = crate::brand_kit::CaptionRenderStyle::Karaoke;
+        brand.watermark.enabled = true;
+        brand.watermark.text = Some("Astrake".to_string());
+
+        let cfg = RenderSceneConfig {
+            aspect: RenderAspect::Landscape16x9,
+            fps: 4.0,
+            brand_kit: brand,
+            spring: SpringConfig::default(),
+            enable_camera_zoom: true,
+            caption_locale: Some("en-US".to_string()),
+        };
+
+        let aspects = [
+            RenderAspect::Landscape16x9,
+            RenderAspect::Portrait9x16,
+            RenderAspect::Square1x1,
+        ];
+        let mut frame_counts = [0usize; 3];
+        let summaries = render_multi_aspect_streaming(bundle, &aspects, &cfg, |_a, idx, _f, w, h, rgba| {
+            assert_eq!(rgba.len(), (w as usize) * (h as usize) * 4);
+            frame_counts[idx] += 1;
+            Ok(())
+        })
+        .unwrap();
+
+        assert_eq!(summaries.len(), 3);
+        assert_eq!((summaries[0].width, summaries[0].height), (1920, 1080));
+        assert_eq!((summaries[1].width, summaries[1].height), (1080, 1920));
+        assert_eq!((summaries[2].width, summaries[2].height), (1080, 1080));
+        assert!(frame_counts.iter().all(|&c| c >= 4));
+    }
+}
