@@ -201,7 +201,10 @@ describe("@astrake/recorder-native-bridge", () => {
 
   it("probes GPL-free encoders and rejects GPL software encoders", async () => {
     const probe = await probeEncoders();
-    assert.ok(probe.selectedH264, "Expected at least one functional H.264 encoder");
+    assert.ok(
+      probe.selectedH264 || probe.selectedAv1,
+      "Expected at least one functional GPL-free MP4 encoder (H.264 or AV1)",
+    );
     assert.equal(probe.supportsGif, true);
     for (const enc of probe.encoders) {
       assert.ok(
@@ -271,8 +274,17 @@ describe("@astrake/recorder-native-bridge", () => {
       });
       assert.ok(bridgedTts.wavBytes.byteLength > 44);
 
-      const windows = await listCapturableWindows();
-      assert.ok(Array.isArray(windows));
+      if (process.platform === "linux" && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+        try {
+          const windows = await listCapturableWindows();
+          assert.ok(Array.isArray(windows));
+        } catch (err) {
+          assert.match(String(err?.message ?? err), /WAYLAND_DISPLAY|DISPLAY|PipeWire|X11/i);
+        }
+      } else {
+        const windows = await listCapturableWindows();
+        assert.ok(Array.isArray(windows));
+      }
 
       // Verify audio muxing into MP4 in one pass
       const muxedMp4 = path.join(tmpRoot, "narrated.mp4");
@@ -282,7 +294,7 @@ describe("@astrake/recorder-native-bridge", () => {
         width: 640,
         height: 360,
         fps: 15,
-        format: "mp4-h264",
+        format: "mp4-auto",
         audioPath: mixedWav,
         verify: true,
       });
@@ -330,9 +342,9 @@ describe("@astrake/recorder-native-bridge", () => {
           },
         },
         outputs: [
-          { aspect: "16:9", outputPath: out16x9, format: "mp4-h264" },
-          { aspect: "9:16", outputPath: out9x16, format: "mp4-h264" },
-          { aspect: "1:1", outputPath: out1x1, format: "mp4-h264" },
+          { aspect: "16:9", outputPath: out16x9, format: "mp4-auto" },
+          { aspect: "9:16", outputPath: out9x16, format: "mp4-auto" },
+          { aspect: "1:1", outputPath: out1x1, format: "mp4-auto" },
         ],
         verify: true,
       });

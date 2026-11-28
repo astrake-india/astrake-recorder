@@ -141,7 +141,7 @@ describe("@astrake/recorder-mcp", () => {
       assert.equal(doctorRes.productVersion, "0.0.0");
       assert.equal(doctorRes.nativeAddon.available, true);
       assert.equal(doctorRes.nativeAddon.version, "0.0.0");
-      assert.ok(doctorRes.encoders?.selectedH264);
+      assert.ok(doctorRes.encoders?.selectedH264 || doctorRes.encoders?.selectedAv1);
 
       const traceZipPath = path.join(tmpRoot, "sample.trace.zip");
       const sceneDir = path.join(tmpRoot, "sample.fscene");

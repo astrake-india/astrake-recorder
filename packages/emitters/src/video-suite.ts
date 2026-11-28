@@ -75,7 +75,7 @@ export async function emitVideoSuite(
       sceneDir: resolvedSceneDir,
       outputPath: path.join(resolvedOutputDir, "plain.mp4"),
       aspect: "16:9",
-      format: "mp4-h264",
+      format: "mp4-auto",
       fps,
       brandKit: plainBrandKit,
       enableCameraZoom: false,
@@ -93,7 +93,7 @@ export async function emitVideoSuite(
       spec: {
         aspect: "16:9",
         outputPath: path.join(resolvedOutputDir, "studio-16x9.mp4"),
-        format: "mp4-h264",
+        format: "mp4-auto",
       },
     });
   }
@@ -103,7 +103,7 @@ export async function emitVideoSuite(
       spec: {
         aspect: "9:16",
         outputPath: path.join(resolvedOutputDir, "reels-9x16.mp4"),
-        format: "mp4-h264",
+        format: "mp4-auto",
       },
     });
   }
@@ -113,7 +113,7 @@ export async function emitVideoSuite(
       spec: {
         aspect: "1:1",
         outputPath: path.join(resolvedOutputDir, "social-1x1.mp4"),
-        format: "mp4-h264",
+        format: "mp4-auto",
       },
     });
   }

@@ -338,7 +338,7 @@ export function registerRecorderMcpTools(
           sceneDir: stopped.bundleDir,
           outputPath: mp4Path,
           aspect: args.aspect as RenderAspect,
-          format: "mp4-h264",
+          format: "mp4-auto",
           fps: args.fps,
           brandKit: args.brandKit ?? DEFAULT_BRAND_KIT,
           enableCameraZoom: effect !== "none",
@@ -392,7 +392,7 @@ export function registerRecorderMcpTools(
         format: z
           .enum(["mp4-h264", "mp4-av1", "mp4-auto"])
           .optional()
-          .default("mp4-h264")
+          .default("mp4-auto")
           .describe("MP4 codec variant"),
         preferredEncoder: z.string().optional().describe("Preferred hardware/LGPL encoder"),
         verify: z.boolean().optional().default(true).describe("Verify output via ffprobe"),
@@ -487,7 +487,7 @@ export function registerRecorderMcpTools(
           sceneDir,
           outputPath: outFile,
           aspect: args.aspect as RenderAspect,
-          format: "mp4-h264",
+          format: "mp4-auto",
           fps: args.fps,
           brandKit: args.brandKit ? { ...DEFAULT_BRAND_KIT, ...args.brandKit } : DEFAULT_BRAND_KIT,
           spring: { maxZoom: args.zoomLevel },
@@ -526,7 +526,7 @@ export function registerRecorderMcpTools(
           .array(AspectEnum)
           .optional()
           .describe('Multiple target aspects (e.g. ["16:9", "9:16", "1:1"])'),
-        format: FormatEnum.optional().default("mp4-h264"),
+        format: FormatEnum.optional().default("mp4-auto"),
         fps: z.number().positive().optional().default(30),
         width: z.number().int().positive().optional(),
         height: z.number().int().positive().optional(),

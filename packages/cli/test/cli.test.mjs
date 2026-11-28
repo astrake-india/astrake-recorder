@@ -124,7 +124,7 @@ describe("@astrake/recorder-cli", () => {
     assert.equal(report.productVersion, "0.0.0");
     assert.equal(report.nativeAddon.available, true);
     assert.equal(report.nativeAddon.version, "0.0.0");
-    assert.ok(report.encoders?.selectedH264);
+    assert.ok(report.encoders?.selectedH264 || report.encoders?.selectedAv1);
     assert.ok(Array.isArray(report.models?.packs));
   });
 

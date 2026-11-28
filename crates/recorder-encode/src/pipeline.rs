@@ -15,9 +15,9 @@ use crate::verify::{verify_media, MediaVerification, VerifyMediaOptions};
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
 #[serde(rename_all = "kebab-case")]
 pub enum OutputContainer {
-    #[default]
     Mp4H264,
     Mp4Av1,
+    #[default]
     Mp4Auto,
     Gif,
     Webp,

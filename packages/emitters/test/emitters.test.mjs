@@ -171,7 +171,7 @@ describe("@astrake/recorder-emitters", () => {
             return {
               aspect: opts.aspect ?? "custom",
               outputPath: opts.outputPath,
-              format: opts.format ?? "mp4-h264",
+              format: opts.format ?? "mp4-auto",
               encoderUsed: "mock-encoder",
               width: opts.width ?? 1920,
               height: opts.height ?? 1080,
@@ -187,7 +187,7 @@ describe("@astrake/recorder-emitters", () => {
               return {
                 aspect: o.aspect,
                 outputPath: o.outputPath,
-                format: o.format ?? "mp4-h264",
+                format: o.format ?? "mp4-auto",
                 encoderUsed: "mock-encoder",
                 width: o.aspect === "9:16" ? 1080 : o.aspect === "1:1" ? 1080 : 1920,
                 height: o.aspect === "9:16" ? 1920 : 1080,

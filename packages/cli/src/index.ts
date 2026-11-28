@@ -278,7 +278,7 @@ async function handleRender(parsed: ParsedArgs, io: CliIo): Promise<number> {
   }
   const sceneDir = path.resolve(sceneDirArg);
   const aspects = getStringListFlag(parsed.flags, "aspect");
-  const format = (getStringFlag(parsed.flags, "format") ?? "mp4-h264") as OutputFormat;
+  const format = (getStringFlag(parsed.flags, "format") ?? "mp4-auto") as OutputFormat;
   const fps = getNumberFlag(parsed.flags, "fps") ?? 30;
   const width = getNumberFlag(parsed.flags, "width");
   const height = getNumberFlag(parsed.flags, "height");

@@ -396,10 +396,10 @@ fn parse_aspect(aspect: Option<&str>, width: Option<u32>, height: Option<u32>) -
 }
 
 fn parse_format(fmt: Option<&str>) -> Result<OutputContainer> {
-    match fmt.unwrap_or("mp4-h264").trim().to_ascii_lowercase().as_str() {
-        "mp4" | "mp4-h264" | "h264" => Ok(OutputContainer::Mp4H264),
+    match fmt.unwrap_or("mp4-auto").trim().to_ascii_lowercase().as_str() {
+        "mp4-h264" | "h264" => Ok(OutputContainer::Mp4H264),
         "mp4-av1" | "av1" => Ok(OutputContainer::Mp4Av1),
-        "mp4-auto" | "auto" => Ok(OutputContainer::Mp4Auto),
+        "mp4" | "mp4-auto" | "auto" => Ok(OutputContainer::Mp4Auto),
         "gif" => Ok(OutputContainer::Gif),
         "webp" => Ok(OutputContainer::Webp),
         other => Err(Error::from_reason(format!(

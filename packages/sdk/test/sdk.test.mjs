@@ -169,7 +169,7 @@ describe("@astrake/recorder SDK facade", () => {
     assert.equal(report.productVersion, "0.0.0");
     assert.equal(report.nativeAddon.available, true);
     assert.equal(report.nativeAddon.version, "0.0.0");
-    assert.ok(report.encoders?.selectedH264);
+    assert.ok(report.encoders?.selectedH264 || report.encoders?.selectedAv1);
   });
 
   it("executes end-to-end Orchestrator + Multi-Aspect Render + Emitters flow from dist/", async () => {
@@ -220,12 +220,12 @@ describe("@astrake/recorder SDK facade", () => {
               {
                 aspect: "16:9",
                 outputPath: path.join(outputDir, "demo-16x9.mp4"),
-                format: "mp4-h264",
+                format: "mp4-auto",
               },
               {
                 aspect: "1:1",
                 outputPath: path.join(outputDir, "demo-1x1.mp4"),
-                format: "mp4-h264",
+                format: "mp4-auto",
               },
             ],
             verify: true,

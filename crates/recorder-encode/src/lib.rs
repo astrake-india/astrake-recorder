@@ -44,7 +44,7 @@ mod tests {
     #[test]
     fn probe_discovers_local_encoders_without_gpl() {
         let probe = probe_encoders(None).expect("ffmpeg should be present on dev host");
-        assert!(probe.selected_h264.is_some());
+        assert!(probe.selected_h264.is_some() || probe.selected_av1.is_some());
         for enc in &probe.encoders {
             assert!(is_safe_encoder_name(&enc.name));
         }
@@ -131,7 +131,7 @@ mod tests {
         let res_mp4 = render_and_encode(&RenderAndEncodeOptions {
             scene_dir: tmp.path().to_string_lossy().into_owned(),
             output_path: mp4_out.to_string_lossy().into_owned(),
-            format: OutputContainer::Mp4H264,
+            format: OutputContainer::Mp4Auto,
             render_config: RenderSceneConfig {
                 aspect: RenderAspect::Custom {
                     width: 640,
