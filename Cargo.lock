@@ -808,6 +808,7 @@ dependencies = [
  "image",
  "recorder-core",
  "serde",
+ "serde_json",
  "thiserror",
  "windows-sys",
 ]
