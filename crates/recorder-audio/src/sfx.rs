@@ -493,7 +493,7 @@ pub fn synthesize_ambient_bed(
     apply_fade_edges(&mut right, 0.25, 0.45, sample_rate_hz);
 
     let mut interleaved = Vec::with_capacity(frames * 2);
-    for (l, r) in left.into_iter().zip(right.into_iter()) {
+    for (l, r) in left.into_iter().zip(right) {
         interleaved.push(l.clamp(-0.95, 0.95));
         interleaved.push(r.clamp(-0.95, 0.95));
     }
