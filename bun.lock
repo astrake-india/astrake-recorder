@@ -14,55 +14,55 @@
     },
     "fixtures/demo-app": {
       "name": "@astrake/recorder-fixture-demo-app",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "npm/core-darwin-arm64": {
       "name": "@astrake/recorder-core-darwin-arm64",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "npm/core-darwin-x64": {
       "name": "@astrake/recorder-core-darwin-x64",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "npm/core-linux-arm64-gnu": {
       "name": "@astrake/recorder-core-linux-arm64-gnu",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "npm/core-linux-x64-gnu": {
       "name": "@astrake/recorder-core-linux-x64-gnu",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "npm/core-win32-x64-msvc": {
       "name": "@astrake/recorder-core-win32-x64-msvc",
-      "version": "0.0.0",
+      "version": "0.1.0",
     },
     "packages/ai": {
       "name": "@astrake/recorder-ai",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "packages/capture-desktop": {
       "name": "@astrake/recorder-capture-desktop",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "packages/capture-mobile": {
       "name": "@astrake/recorder-capture-mobile",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "packages/capture-web": {
       "name": "@astrake/recorder-capture-web",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
         "playwright": "^1.52.0",
@@ -70,7 +70,7 @@
     },
     "packages/cli": {
       "name": "@astrake/recorder-cli",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
         "astrake-recorder": "./dist/bin.js",
       },
@@ -83,6 +83,7 @@
         "@astrake/recorder-mcp": "workspace:*",
         "@astrake/recorder-native-bridge": "workspace:*",
         "@astrake/recorder-shared": "workspace:*",
+        "@astrake/recorder-studio": "workspace:*",
         "@astrake/recorder-trace-importer": "workspace:*",
       },
       "devDependencies": {
@@ -91,7 +92,7 @@
     },
     "packages/emitters": {
       "name": "@astrake/recorder-emitters",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-native-bridge": "workspace:*",
         "@astrake/recorder-shared": "workspace:*",
@@ -105,7 +106,7 @@
     },
     "packages/mcp": {
       "name": "@astrake/recorder-mcp",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
         "astrake-recorder-mcp": "./dist/bin.js",
       },
@@ -117,6 +118,7 @@
         "@astrake/recorder-emitters": "workspace:*",
         "@astrake/recorder-native-bridge": "workspace:*",
         "@astrake/recorder-shared": "workspace:*",
+        "@astrake/recorder-studio": "workspace:*",
         "@astrake/recorder-trace-importer": "workspace:*",
         "@modelcontextprotocol/sdk": "^1.27.1",
         "zod": "^3.24.2",
@@ -127,21 +129,21 @@
     },
     "packages/native-bridge": {
       "name": "@astrake/recorder-native-bridge",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "packages/orchestrator": {
       "name": "@astrake/recorder-orchestrator",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-shared": "workspace:*",
       },
     },
     "packages/sdk": {
       "name": "@astrake/recorder",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "bin": {
         "astrake-recorder": "./dist/bin/cli.js",
         "astrake-recorder-mcp": "./dist/bin/mcp.js",
@@ -164,26 +166,41 @@
         "@astrake/recorder-native-bridge": "workspace:*",
         "@astrake/recorder-orchestrator": "workspace:*",
         "@astrake/recorder-shared": "workspace:*",
+        "@astrake/recorder-studio": "workspace:*",
         "@astrake/recorder-trace-importer": "workspace:*",
       },
       "optionalDependencies": {
-        "@astrake/recorder-core-darwin-arm64": "0.0.0",
-        "@astrake/recorder-core-darwin-x64": "0.0.0",
-        "@astrake/recorder-core-linux-arm64-gnu": "0.0.0",
-        "@astrake/recorder-core-linux-x64-gnu": "0.0.0",
-        "@astrake/recorder-core-win32-x64-msvc": "0.0.0",
+        "@astrake/recorder-core-darwin-arm64": "0.1.0",
+        "@astrake/recorder-core-darwin-x64": "0.1.0",
+        "@astrake/recorder-core-linux-arm64-gnu": "0.1.0",
+        "@astrake/recorder-core-linux-x64-gnu": "0.1.0",
+        "@astrake/recorder-core-win32-x64-msvc": "0.1.0",
       },
     },
     "packages/shared": {
       "name": "@astrake/recorder-shared",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
+        "zod": "^3.24.2",
+      },
+    },
+    "packages/studio": {
+      "name": "@astrake/recorder-studio",
+      "version": "0.1.0",
+      "dependencies": {
+        "@astrake/recorder-ai": "workspace:*",
+        "@astrake/recorder-capture-web": "workspace:*",
+        "@astrake/recorder-emitters": "workspace:*",
+        "@astrake/recorder-native-bridge": "workspace:*",
+        "@astrake/recorder-shared": "workspace:*",
+        "@astrake/recorder-trace-importer": "workspace:*",
+        "playwright": "^1.52.0",
         "zod": "^3.24.2",
       },
     },
     "packages/trace-importer": {
       "name": "@astrake/recorder-trace-importer",
-      "version": "0.0.0",
+      "version": "0.1.0",
       "dependencies": {
         "@astrake/recorder-capture-web": "workspace:*",
         "@astrake/recorder-shared": "workspace:*",
@@ -226,6 +243,8 @@
     "@astrake/recorder-orchestrator": ["@astrake/recorder-orchestrator@workspace:packages/orchestrator"],
 
     "@astrake/recorder-shared": ["@astrake/recorder-shared@workspace:packages/shared"],
+
+    "@astrake/recorder-studio": ["@astrake/recorder-studio@workspace:packages/studio"],
 
     "@astrake/recorder-trace-importer": ["@astrake/recorder-trace-importer@workspace:packages/trace-importer"],
 

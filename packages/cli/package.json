@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-cli",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -33,6 +33,7 @@
     "@astrake/recorder-mcp": "workspace:*",
     "@astrake/recorder-native-bridge": "workspace:*",
     "@astrake/recorder-shared": "workspace:*",
+    "@astrake/recorder-studio": "workspace:*",
     "@astrake/recorder-trace-importer": "workspace:*"
   },
   "devDependencies": {

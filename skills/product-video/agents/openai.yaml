@@ -1,0 +1,16 @@
+name: product-video
+display_name: Astrake Product Video Studio
+description: Create software product demos, guided walkthroughs, presentations, showcases, and launch ads powered by @astrake/recorder.
+command: /product-video
+version: "0.2.0"
+license: MIT
+author: Astrake India
+homepage: https://github.com/astrake-india/astrake-recorder
+capabilities:
+  - software-demo-capture
+  - guided-walkthrough-scorm
+  - kinetic-presentation
+  - product-showcase
+  - launch-advertisement
+requirements:
+  - "@astrake/recorder >=0.2.0"

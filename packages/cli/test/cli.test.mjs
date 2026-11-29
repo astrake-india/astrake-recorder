@@ -176,6 +176,40 @@ describe("@astrake/recorder-cli", () => {
       ]);
       const listed = JSON.parse(modelsRes.stdout);
       assert.equal(listed.packs.length, 3);
+
+      const studioDir = path.join(tmpRoot, "studio-proj");
+      const initRes = await execFileAsync(process.execPath, [
+        CLI_BIN,
+        "studio",
+        "init",
+        studioDir,
+        "--mode",
+        "showcase",
+        "--aspect",
+        "16:9",
+        "--json",
+      ]);
+      const initParsed = JSON.parse(initRes.stdout);
+      assert.ok(fs.existsSync(initParsed.scriptPath));
+      assert.ok(fs.existsSync(initParsed.brandPath));
+
+      const rawImg = path.join(tmpRoot, "sample-src.png");
+      const outMedia = path.join(studioDir, "media", "hero.png");
+      fs.writeFileSync(rawImg, createGradientPng(320, 180, [40, 100, 220]));
+      const mediaRes = await execFileAsync(process.execPath, [
+        CLI_BIN,
+        "media",
+        "image",
+        rawImg,
+        outMedia,
+        "--credit",
+        "CLI Test",
+        "--json",
+      ]);
+      const mediaParsed = JSON.parse(mediaRes.stdout);
+      assert.equal(mediaParsed.width, 320);
+      assert.equal(mediaParsed.height, 180);
+      assert.ok(fs.existsSync(outMedia));
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

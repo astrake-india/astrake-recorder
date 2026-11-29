@@ -13,8 +13,20 @@ import {
   type RenderAspect,
   renderMultiAspect,
   renderScene,
+  synthesizeAmbientBed,
+  synthesizeSfxTrack,
 } from "@astrake/recorder-native-bridge";
 import { BrandKitSchema, DEFAULT_BRAND_KIT } from "@astrake/recorder-shared";
+import {
+  type StudioAspect,
+  type StudioMode,
+  ingestMediaClip,
+  ingestMediaImage,
+  previewStudioProject,
+  renderStudioProject,
+  runStudioQa,
+  scaffoldStudioProject,
+} from "@astrake/recorder-studio";
 import { fromPlaywrightTrace } from "@astrake/recorder-trace-importer";
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
@@ -818,6 +830,226 @@ export function registerRecorderMcpTools(
         return jsonContent(report);
       } catch (err) {
         return errorContent("Error running doctor", err);
+      }
+    },
+  );
+
+  // 11. Studio Init
+  server.registerTool(
+    "studio_init",
+    {
+      description:
+        "Scaffold a /product-video studio project directory with script.md, brand.json, and workspace folders.",
+      inputSchema: {
+        projectDir: z.string().describe("Target directory for the studio project"),
+        mode: z
+          .enum(["demo", "walkthrough", "presentation", "showcase", "ad"])
+          .optional()
+          .default("demo"),
+        aspect: z.enum(["16:9", "9:16", "1:1"]).optional().default("16:9"),
+        brand: z.string().optional().describe("Brand preset name or path to brand.json"),
+        title: z.string().optional().describe("Opening headline/title"),
+        voice: z
+          .string()
+          .optional()
+          .describe("Voice spec (e.g., kokoro:af_heart, gemini:Kore, none)"),
+      },
+    },
+    async (args) => {
+      try {
+        const res = scaffoldStudioProject(args.projectDir, {
+          mode: args.mode as StudioMode,
+          aspect: args.aspect as StudioAspect,
+          brand: args.brand,
+          title: args.title,
+          voice: args.voice,
+        });
+        return jsonContent({ status: "initialized", ...res });
+      } catch (err) {
+        return errorContent("Error initializing studio project", err);
+      }
+    },
+  );
+
+  // 12. Studio Preview
+  server.registerTool(
+    "studio_preview",
+    {
+      description:
+        "Render a fast ~3s tiled preview contact sheet (work/preview/contact.jpg) for visual inspection before full rendering.",
+      inputSchema: {
+        projectDir: z.string().describe("Studio project directory containing script.md"),
+        brand: z.string().optional(),
+        aspect: z.enum(["16:9", "9:16", "1:1"]).optional(),
+        frameCount: z.number().int().positive().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const res = await previewStudioProject({
+          projectDir: args.projectDir,
+          brand: args.brand,
+          aspect: args.aspect as StudioAspect | undefined,
+          frameCount: args.frameCount,
+        });
+        return jsonContent({ status: "previewed", ...res });
+      } catch (err) {
+        return errorContent("Error previewing studio project", err);
+      }
+    },
+  );
+
+  // 13. Studio Render
+  server.registerTool(
+    "studio_render",
+    {
+      description:
+        "Render a studio project (script.md + live captures + conceptual stages + narration + procedural Rust SFX/BGM) into MP4 and optional SOP/interactive/SCORM deliverables.",
+      inputSchema: {
+        projectDir: z.string(),
+        brand: z.string().optional(),
+        aspect: z.enum(["16:9", "9:16", "1:1"]).optional(),
+        draft: z.boolean().optional().default(false),
+        noVoice: z.boolean().optional().default(false),
+        noCaptions: z.boolean().optional().default(false),
+        emitFormats: z.array(z.enum(["sop", "interactive", "scorm"])).optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const res = await renderStudioProject({
+          projectDir: args.projectDir,
+          brand: args.brand,
+          aspect: args.aspect as StudioAspect | undefined,
+          draft: args.draft,
+          noVoice: args.noVoice,
+          noCaptions: args.noCaptions,
+          emitFormats: args.emitFormats,
+        });
+        return jsonContent({ status: "rendered", ...res });
+      } catch (err) {
+        return errorContent("Error rendering studio project", err);
+      }
+    },
+  );
+
+  // 14. Studio QA
+  server.registerTool(
+    "studio_qa",
+    {
+      description:
+        "Run the 10-check automated studio QA gate (dimensions, fps, audio, A/V sync, duration cap, loudness, true peak, black frames, motion liveliness, DOM layout/contrast) and export contact.jpg + opening.jpg.",
+      inputSchema: {
+        projectDir: z.string(),
+        videoPath: z.string().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const report = await runStudioQa({
+          projectDir: args.projectDir,
+          videoPath: args.videoPath,
+        });
+        return jsonContent({ status: report.passed ? "passed" : "failed", ...report });
+      } catch (err) {
+        return errorContent("Error running studio QA", err);
+      }
+    },
+  );
+
+  // 15. Studio Media
+  server.registerTool(
+    "studio_media",
+    {
+      description:
+        "Normalize local, URL, or Wikimedia image/video assets into a studio project media/ folder and record attribution in work/media-sources.json.",
+      inputSchema: {
+        kind: z.enum(["image", "clip"]),
+        source: z.string(),
+        outPath: z.string(),
+        credit: z.string().optional(),
+        startSec: z.number().nonnegative().optional(),
+        durationSec: z.number().positive().optional(),
+      },
+    },
+    async (args) => {
+      try {
+        const entry =
+          args.kind === "image"
+            ? await ingestMediaImage({
+                source: args.source,
+                outPath: args.outPath,
+                credit: args.credit,
+              })
+            : await ingestMediaClip({
+                source: args.source,
+                outPath: args.outPath,
+                credit: args.credit,
+                startSec: args.startSec,
+                durationSec: args.durationSec,
+              });
+        return jsonContent({ status: "ingested", entry });
+      } catch (err) {
+        return errorContent("Error ingesting studio media", err);
+      }
+    },
+  );
+
+  // 16. Synthesize Procedural SFX / Ambient Bed
+  server.registerTool(
+    "synthesize_sfx",
+    {
+      description:
+        "Synthesize deterministic 48kHz stereo procedural SFX tracks (click, pop, tick, whoosh, zoom, impact, chime, riser) or ambient synth beds (clean, warm, pulse, minimal) natively in Rust.",
+      inputSchema: {
+        outputPath: z.string(),
+        mode: z.enum(["sfx", "ambient"]).default("sfx"),
+        totalDurationMs: z.number().positive().default(3000),
+        mood: z.enum(["clean", "warm", "pulse", "minimal"]).optional(),
+        cues: z
+          .array(
+            z.object({
+              kind: z.string(),
+              startMs: z.number().nonnegative(),
+              gain: z.number().optional(),
+              pan: z.number().optional(),
+            }),
+          )
+          .optional(),
+      },
+    },
+    async (args) => {
+      try {
+        if (args.mode === "ambient") {
+          const res = await synthesizeAmbientBed({
+            mood: args.mood ?? "clean",
+            durationMs: args.totalDurationMs,
+            outputPath: args.outputPath,
+          });
+          return jsonContent({
+            status: "synthesized",
+            mode: "ambient",
+            outputPath: res.outputPath,
+            durationMs: res.durationMs,
+            sampleRateHz: res.sampleRateHz,
+            channels: res.channels,
+          });
+        }
+        const res = await synthesizeSfxTrack({
+          cues: args.cues ?? [{ kind: "pop", startMs: 100, gain: 0.8, pan: 0 }],
+          totalDurationMs: args.totalDurationMs,
+          outputPath: args.outputPath,
+        });
+        return jsonContent({
+          status: "synthesized",
+          mode: "sfx",
+          outputPath: res.outputPath,
+          durationMs: res.durationMs,
+          sampleRateHz: res.sampleRateHz,
+          channels: res.channels,
+        });
+      } catch (err) {
+        return errorContent("Error synthesizing audio", err);
       }
     },
   );

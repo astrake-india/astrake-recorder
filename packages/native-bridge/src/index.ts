@@ -15,6 +15,9 @@ import type {
   RenderMultiAspectOptions,
   RenderResult,
   RenderSceneOptions,
+  SynthesizeAmbientBedOptions,
+  SynthesizeAudioTrackResult,
+  SynthesizeSfxTrackOptions,
   SynthesizeSpeechOptions,
   SynthesizeSpeechResult,
   TimeStretchPlan,
@@ -171,6 +174,18 @@ export async function captureWindowFrame(
   options?: CaptureWindowFrameOptions,
 ): Promise<CaptureWindowFrameResult> {
   return loadNativeAddon().captureWindowFrame(options);
+}
+
+export async function synthesizeSfxTrack(
+  options: SynthesizeSfxTrackOptions,
+): Promise<SynthesizeAudioTrackResult> {
+  return loadNativeAddon().synthesizeSfxTrack(options);
+}
+
+export async function synthesizeAmbientBed(
+  options: SynthesizeAmbientBedOptions,
+): Promise<SynthesizeAudioTrackResult> {
+  return loadNativeAddon().synthesizeAmbientBed(options);
 }
 
 /**

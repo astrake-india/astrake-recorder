@@ -4,6 +4,7 @@ pub mod error;
 pub mod ort_runtime;
 pub mod phonemizer;
 pub mod planner;
+pub mod sfx;
 pub mod tts;
 pub mod wav;
 
@@ -19,6 +20,10 @@ pub use phonemizer::{PermissivePhonemizer, PhonemeResult, WordPhonemes};
 pub use planner::{
     plan_idle_hold_stretch, RemappedActionTimestamp, RemappedNarrationCue, TimeStretchPlan,
     TimelineSegment, TimelineSegmentKind,
+};
+pub use sfx::{
+    parse_ambient_mood, parse_sfx_kind, synthesize_ambient_bed, synthesize_sfx,
+    synthesize_sfx_track, AmbientMood, SfxCueInput, SfxKind, SFX_DEFAULT_SAMPLE_RATE_HZ,
 };
 pub use tts::{KokoroOnnxEngine, KokoroTtsConfig, TtsSynthesisOutput, KOKORO_SAMPLE_RATE_HZ};
 pub use wav::{

@@ -12,8 +12,9 @@ Headless studio-grade software demo, SOP, interactive walkthrough, SCORM/xAPI, a
 - `@astrake/recorder/orchestrator` — `WorkflowOrchestrator`, `RenderPool`, host concurrency auto-tuning, and `PolicyGate`
 - `@astrake/recorder/mcp` — `createMcpServer`, `startMcpStdioServer`, `collectDoctorReport`, `narrateSceneBundle`
 - `@astrake/recorder/presets` — `rekaUiPreset`, `ionicVuePreset`, `genericWebPreset`, `DEFAULT_CALM_TRAINING_PACING`, `DEFAULT_BRAND_KIT`
+- `@astrake/recorder/studio` — `/product-video` multi-dimensional studio engine (`scaffoldStudioProject`, `previewStudioProject`, `renderStudioProject`, `runStudioQa`, `startReviewServer`, `ingestMediaImage`, `ingestMediaClip`)
 
 ## CLI & MCP Binaries
 
-- `astrake-recorder` (`record`, `render`, `trace`, `emit`, `models <pull|verify|list|clean>`, `mcp`, `doctor`, `--version`)
+- `astrake-recorder` (`record`, `render`, `trace`, `emit`, `studio <init|preview|render>`, `media <image|clip>`, `qa`, `review`, `models <pull|verify|list|clean>`, `mcp`, `doctor`, `--version`)
 - `astrake-recorder-mcp` (stdio MCP server)

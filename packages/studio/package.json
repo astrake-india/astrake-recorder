@@ -1,0 +1,35 @@
+{
+  "name": "@astrake/recorder-studio",
+  "version": "0.2.0",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "./dist/index.cjs",
+  "module": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js",
+      "require": "./dist/index.cjs"
+    }
+  },
+  "files": ["dist"],
+  "scripts": {
+    "build": "tsup src/index.ts --format esm,cjs --dts --shims --clean",
+    "typecheck": "tsc --noEmit",
+    "lint": "biome check src test",
+    "test": "bun test --timeout 180000 && node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "@astrake/recorder-ai": "workspace:*",
+    "@astrake/recorder-capture-web": "workspace:*",
+    "@astrake/recorder-emitters": "workspace:*",
+    "@astrake/recorder-native-bridge": "workspace:*",
+    "@astrake/recorder-shared": "workspace:*",
+    "@astrake/recorder-trace-importer": "workspace:*",
+    "playwright": "^1.52.0",
+    "zod": "^3.24.2"
+  },
+  "author": "Astrake India"
+}

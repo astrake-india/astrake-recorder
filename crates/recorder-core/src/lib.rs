@@ -308,17 +308,36 @@ mod tests {
             RenderAspect::Square1x1,
         ];
         let mut frame_counts = [0usize; 3];
-        let summaries = render_multi_aspect_streaming(bundle, &aspects, &cfg, |_a, idx, _f, w, h, rgba| {
-            assert_eq!(rgba.len(), (w as usize) * (h as usize) * 4);
-            frame_counts[idx] += 1;
-            Ok(())
-        })
-        .unwrap();
+        let mut landscape_centers: Vec<[u8; 4]> = Vec::new();
+        let summaries =
+            render_multi_aspect_streaming(bundle, &aspects, &cfg, |_a, idx, _f, w, h, rgba| {
+                assert_eq!(rgba.len(), (w as usize) * (h as usize) * 4);
+                frame_counts[idx] += 1;
+                if idx == 0 {
+                    let cx = (w as usize) / 2;
+                    let cy = (h as usize) / 2;
+                    let offset = (cy * (w as usize) + cx) * 4;
+                    landscape_centers.push([
+                        rgba[offset],
+                        rgba[offset + 1],
+                        rgba[offset + 2],
+                        rgba[offset + 3],
+                    ]);
+                }
+                Ok(())
+            })
+            .unwrap();
 
         assert_eq!(summaries.len(), 3);
         assert_eq!((summaries[0].width, summaries[0].height), (1920, 1080));
         assert_eq!((summaries[1].width, summaries[1].height), (1080, 1920));
         assert_eq!((summaries[2].width, summaries[2].height), (1080, 1080));
         assert!(frame_counts.iter().all(|&c| c >= 4));
+        // Content pixels inside macOS bezel + padded backdrop must actually change across frames.
+        assert!(
+            landscape_centers.windows(2).any(|w| w[0] != w[1]),
+            "content region stayed frozen across all rendered frames: {:?}",
+            landscape_centers
+        );
     }
 }

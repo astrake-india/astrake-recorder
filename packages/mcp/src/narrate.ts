@@ -53,7 +53,7 @@ export interface NarrateSceneResult {
   captionSegmentCount: number;
   captionTrack: FSceneCaptionTrack;
   timeStretchPlan: TimeStretchPlan | null;
-  backend: "native-onnx" | "offline-fallback";
+  backend: "native-onnx" | "offline-fallback" | "cloud";
 }
 
 function stripNullValues<T>(value: T): T {
@@ -148,7 +148,7 @@ export async function narrateSceneBundle(
     wavBytes: Uint8Array;
     durationMs: number;
     words: Array<{ word: string; startMs: number; endMs: number; confidence?: number }>;
-    backend: "native-onnx" | "offline-fallback";
+    backend: "native-onnx" | "offline-fallback" | "cloud";
   }> = [];
 
   for (const cue of localizedCues) {

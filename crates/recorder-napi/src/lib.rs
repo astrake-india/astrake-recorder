@@ -6,8 +6,11 @@ use napi::bindgen_prelude::*;
 use napi_derive::napi;
 use recorder_audio::{
     decode_audio_bytes, decode_audio_file, encode_wav_pcm16_bytes, mix_narration_and_bgm,
-    plan_idle_hold_stretch as audio_plan_idle_hold_stretch, write_wav_pcm16, AudioMixConfig,
+    parse_ambient_mood, parse_sfx_kind, plan_idle_hold_stretch as audio_plan_idle_hold_stretch,
+    synthesize_ambient_bed as audio_synthesize_ambient_bed,
+    synthesize_sfx_track as audio_synthesize_sfx_track, write_wav_pcm16, AudioMixConfig,
     KokoroOnnxEngine, KokoroTtsConfig, MoonshineAsrConfig, MoonshineAsrEngine, NarrationCueAudio,
+    SfxCueInput, SFX_DEFAULT_SAMPLE_RATE_HZ,
 };
 use recorder_core::brand_kit::BrandKit;
 use recorder_core::fscene::{FSceneBundle, FSceneTimeline};
@@ -246,6 +249,44 @@ pub struct SpeechWindowJs {
     pub id: String,
     pub start_ms: f64,
     pub end_ms: f64,
+}
+
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct SfxCueJsInput {
+    pub kind: String,
+    pub start_ms: f64,
+    pub gain: Option<f64>,
+    pub pan: Option<f64>,
+    pub duration_ms: Option<f64>,
+}
+
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct SynthesizeSfxTrackJsOptions {
+    pub cues: Vec<SfxCueJsInput>,
+    pub total_duration_ms: f64,
+    pub sample_rate_hz: Option<u32>,
+    pub output_path: Option<String>,
+}
+
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct SynthesizeAmbientBedJsOptions {
+    pub mood: Option<String>,
+    pub duration_ms: f64,
+    pub sample_rate_hz: Option<u32>,
+    pub seed: Option<u32>,
+    pub output_path: Option<String>,
+}
+
+#[napi(object)]
+pub struct SynthesizeAudioTrackJsResult {
+    pub wav_bytes: Buffer,
+    pub sample_rate_hz: u32,
+    pub channels: u32,
+    pub duration_ms: f64,
+    pub output_path: Option<String>,
 }
 
 #[napi(object)]
@@ -1053,6 +1094,158 @@ pub fn mix_audio_track(options: MixAudioTrackJsOptions) -> AsyncTask<MixAudioTra
         bgm_wav_bytes: options.bgm_wav_bytes.map(|b| b.to_vec()),
         output_path: options.output_path,
         config: cfg,
+    })
+}
+
+pub struct SynthesizeAudioTrackOutput {
+    wav_bytes: Vec<u8>,
+    sample_rate_hz: u32,
+    channels: u32,
+    duration_ms: f64,
+    output_path: Option<String>,
+}
+
+pub struct SynthesizeSfxTrackTask {
+    cues: Vec<SfxCueJsInput>,
+    total_duration_ms: f64,
+    sample_rate_hz: u32,
+    output_path: Option<String>,
+}
+
+#[napi]
+impl Task for SynthesizeSfxTrackTask {
+    type Output = SynthesizeAudioTrackOutput;
+    type JsValue = SynthesizeAudioTrackJsResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut parsed = Vec::with_capacity(self.cues.len());
+        for cue in &self.cues {
+            let kind = parse_sfx_kind(&cue.kind).map_err(|e| Error::from_reason(e.to_string()))?;
+            parsed.push(SfxCueInput {
+                kind,
+                start_ms: cue.start_ms,
+                gain: cue.gain.unwrap_or(0.85) as f32,
+                pan: cue.pan.unwrap_or(0.0) as f32,
+                duration_ms: cue.duration_ms,
+            });
+        }
+        let buf = audio_synthesize_sfx_track(&parsed, self.total_duration_ms, self.sample_rate_hz)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let duration_ms = buf.duration_ms();
+        let sample_rate_hz = buf.sample_rate_hz;
+        let channels = u32::from(buf.channels);
+        let wav_bytes =
+            encode_wav_pcm16_bytes(&buf).map_err(|e| Error::from_reason(e.to_string()))?;
+
+        if let Some(out_path) = self.output_path.as_deref() {
+            let p = Path::new(out_path);
+            if let Some(parent) = p.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| Error::from_reason(format!("Failed to create dir: {e}")))?;
+                }
+            }
+            fs::write(p, &wav_bytes)
+                .map_err(|e| Error::from_reason(format!("Failed to write SFX WAV: {e}")))?;
+        }
+
+        Ok(SynthesizeAudioTrackOutput {
+            wav_bytes,
+            sample_rate_hz,
+            channels,
+            duration_ms,
+            output_path: self.output_path.clone(),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(SynthesizeAudioTrackJsResult {
+            wav_bytes: Buffer::from(output.wav_bytes),
+            sample_rate_hz: output.sample_rate_hz,
+            channels: output.channels,
+            duration_ms: output.duration_ms,
+            output_path: output.output_path,
+        })
+    }
+}
+
+#[napi]
+pub fn synthesize_sfx_track(
+    options: SynthesizeSfxTrackJsOptions,
+) -> AsyncTask<SynthesizeSfxTrackTask> {
+    AsyncTask::new(SynthesizeSfxTrackTask {
+        cues: options.cues,
+        total_duration_ms: options.total_duration_ms,
+        sample_rate_hz: options.sample_rate_hz.unwrap_or(SFX_DEFAULT_SAMPLE_RATE_HZ),
+        output_path: options.output_path,
+    })
+}
+
+pub struct SynthesizeAmbientBedTask {
+    mood: String,
+    duration_ms: f64,
+    sample_rate_hz: u32,
+    seed: u64,
+    output_path: Option<String>,
+}
+
+#[napi]
+impl Task for SynthesizeAmbientBedTask {
+    type Output = SynthesizeAudioTrackOutput;
+    type JsValue = SynthesizeAudioTrackJsResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mood = parse_ambient_mood(&self.mood).map_err(|e| Error::from_reason(e.to_string()))?;
+        let buf = audio_synthesize_ambient_bed(mood, self.duration_ms, self.sample_rate_hz, self.seed)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+        let duration_ms = buf.duration_ms();
+        let sample_rate_hz = buf.sample_rate_hz;
+        let channels = u32::from(buf.channels);
+        let wav_bytes =
+            encode_wav_pcm16_bytes(&buf).map_err(|e| Error::from_reason(e.to_string()))?;
+
+        if let Some(out_path) = self.output_path.as_deref() {
+            let p = Path::new(out_path);
+            if let Some(parent) = p.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| Error::from_reason(format!("Failed to create dir: {e}")))?;
+                }
+            }
+            fs::write(p, &wav_bytes)
+                .map_err(|e| Error::from_reason(format!("Failed to write ambient WAV: {e}")))?;
+        }
+
+        Ok(SynthesizeAudioTrackOutput {
+            wav_bytes,
+            sample_rate_hz,
+            channels,
+            duration_ms,
+            output_path: self.output_path.clone(),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(SynthesizeAudioTrackJsResult {
+            wav_bytes: Buffer::from(output.wav_bytes),
+            sample_rate_hz: output.sample_rate_hz,
+            channels: output.channels,
+            duration_ms: output.duration_ms,
+            output_path: output.output_path,
+        })
+    }
+}
+
+#[napi]
+pub fn synthesize_ambient_bed(
+    options: SynthesizeAmbientBedJsOptions,
+) -> AsyncTask<SynthesizeAmbientBedTask> {
+    AsyncTask::new(SynthesizeAmbientBedTask {
+        mood: options.mood.unwrap_or_else(|| "clean".to_string()),
+        duration_ms: options.duration_ms,
+        sample_rate_hz: options.sample_rate_hz.unwrap_or(SFX_DEFAULT_SAMPLE_RATE_HZ),
+        seed: u64::from(options.seed.unwrap_or(42)),
+        output_path: options.output_path,
     })
 }
 

@@ -242,8 +242,12 @@ impl StudioCompositor {
         let cw = (layout.content_rect.width.round() as u32).max(2);
         let ch = (layout.content_rect.height.round() as u32).max(2);
         let content_mask = build_rounded_mask(
-            cw,
-            ch,
+            out_w,
+            out_h,
+            layout.content_rect.x,
+            layout.content_rect.y,
+            cw as f32,
+            ch as f32,
             if matches!(
                 config.brand_kit.bezel.kind,
                 DeviceBezelKind::Iphone | DeviceBezelKind::Pixel
@@ -303,8 +307,8 @@ impl StudioCompositor {
             outro_logo,
             watermark_img,
             content_mask_bytes: content_mask.data().to_vec(),
-            mask_w: cw,
-            mask_h: ch,
+            mask_w: out_w,
+            mask_h: out_h,
             intro_ms,
             main_ms,
             outro_ms,
@@ -837,20 +841,25 @@ fn build_shadow_pixmap(layout: StudioLayout, brand: &BrandKit) -> Pixmap {
     pm
 }
 
+#[allow(clippy::too_many_arguments)]
 fn build_rounded_mask(
-    w: u32,
-    h: u32,
+    out_w: u32,
+    out_h: u32,
+    rect_x: f32,
+    rect_y: f32,
+    rect_w: f32,
+    rect_h: f32,
     uniform_radius: f32,
     bottom_only_radius: Option<f32>,
 ) -> Mask {
-    let mut mask = Mask::new(w, h).expect("mask allocation");
+    let mut mask = Mask::new(out_w, out_h).expect("mask allocation");
     let path = if let Some(br) = bottom_only_radius {
-        build_bottom_rounded_rect_path(0.0, 0.0, w as f32, h as f32, br)
+        build_bottom_rounded_rect_path(rect_x, rect_y, rect_w, rect_h, br)
     } else if uniform_radius > 0.5 {
-        build_rounded_rect_path(0.0, 0.0, w as f32, h as f32, uniform_radius)
+        build_rounded_rect_path(rect_x, rect_y, rect_w, rect_h, uniform_radius)
     } else {
         let mut pb = PathBuilder::new();
-        if let Some(r) = Rect::from_xywh(0.0, 0.0, w as f32, h as f32) {
+        if let Some(r) = Rect::from_xywh(rect_x, rect_y, rect_w, rect_h) {
             pb.push_rect(r);
         }
         pb.finish()

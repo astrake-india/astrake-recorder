@@ -136,9 +136,44 @@ describe("@astrake/recorder-mcp", () => {
         "record_page",
         "render_studio",
         "stop_recording",
+        "studio_init",
+        "studio_media",
+        "studio_preview",
+        "studio_qa",
+        "studio_render",
+        "synthesize_sfx",
       ]) {
         assert.ok(toolNames.includes(expectedTool), `Missing MCP tool: ${expectedTool}`);
       }
+
+      const studioDir = path.join(tmpRoot, "mcp-studio");
+      const studioInitRes = parseToolJson(
+        await client.callTool({
+          name: "studio_init",
+          arguments: {
+            projectDir: studioDir,
+            mode: "showcase",
+            aspect: "16:9",
+          },
+        }),
+      );
+      assert.equal(studioInitRes.status, "initialized");
+      assert.ok(fs.existsSync(studioInitRes.scriptPath));
+
+      const sfxOut = path.join(tmpRoot, "sfx.wav");
+      const sfxRes = parseToolJson(
+        await client.callTool({
+          name: "synthesize_sfx",
+          arguments: {
+            outputPath: sfxOut,
+            mode: "sfx",
+            totalDurationMs: 1200,
+            cues: [{ kind: "click", startMs: 100 }],
+          },
+        }),
+      );
+      assert.equal(sfxRes.status, "synthesized");
+      assert.ok(fs.existsSync(sfxOut));
 
       const doctorRes = parseToolJson(await client.callTool({ name: "doctor", arguments: {} }));
       assert.equal(doctorRes.productVersion, EXPECTED_VERSION);

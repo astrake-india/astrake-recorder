@@ -126,6 +126,7 @@ describe("@astrake/recorder SDK facade", () => {
       "orchestrator",
       "mcp",
       "presets",
+      "studio",
     ];
 
     for (const sub of subpaths) {
@@ -139,6 +140,11 @@ describe("@astrake/recorder SDK facade", () => {
     assert.equal(rootSdk.PRODUCT_VERSION, EXPECTED_VERSION);
     assert.equal(rootSdk.SDK_VERSION, EXPECTED_VERSION);
     assert.equal(rootSdk.getNativeVersion(), EXPECTED_VERSION);
+
+    const studioSdk = await import(pathToFileURL(path.join(DIST_DIR, "studio.js")).href);
+    assert.equal(studioSdk.STUDIO_VERSION, EXPECTED_VERSION);
+    assert.equal(typeof studioSdk.scaffoldStudioProject, "function");
+    assert.equal(typeof studioSdk.runStudioQa, "function");
 
     const presets = await import(pathToFileURL(path.join(DIST_DIR, "presets.js")).href);
     assert.equal(presets.rekaUiPreset.name, "reka-ui");

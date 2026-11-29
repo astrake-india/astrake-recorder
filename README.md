@@ -15,6 +15,7 @@ Runs identically on **Node.js `>=20`** and **Bun `>=1.3`**, with prebuilt native
 - **GPL-Clean Tiered Encoder:** Auto-probes hardware H.264 encoders (`h264_videotoolbox`, `h264_mf`, `h264_nvenc`, `h264_qsv`, `h264_vaapi`) with LGPL CPU fallbacks (`libopenh264`, `libsvtav1`), strict `ffprobe` stream validation, plus high-palette GIF and animated WebP output.
 - **Local CPU AI Audio & Captions:** Pluggable `TtsProvider`, `AsrProvider`, and `TranslatorProvider` interfaces with local CPU ONNX support (`Kokoro-82M` + `Moonshine`), `-18 dB` BGM ducking, `-14 LUFS` EBU R128 normalization, `.srt`/`.vtt`/word-timing emission, and audio-driven idle-hold time-stretching for multi-locale rendering from one capture.
 - **Multi-Artifact Emitters & Playwright Integration:** Emit `plain`/`studio-16x9`/`reels-9x16`/`social-1x1`/GIF/WebP, static HTML & Markdown SOPs (Docusaurus, Mintlify, GitBook, Confluence, Notion), zero-dependency clickable HTML hotspot walkthroughs, and SCORM 1.2/2004/xAPI `.zip` packages — from either live sessions or `fromPlaywrightTrace("./trace.zip")`.
+- **`/product-video` Studio Engine & Agent Skill:** Declarative `script.md` studio workflow across `demo`, `walkthrough`, `presentation`, `showcase`, and `ad` modes blending live captures, deterministic HTML stages, procedural Rust SFX/ambient beds (`click`, `pop`, `tick`, `whoosh`, `zoom`, `impact`, `chime`, `riser`), `10/10` automated QA (`astrake-recorder qa`), and frame-pinned browser review (`astrake-recorder review`).
 - **Non-Web Capture Adapters:** Electron (CDP), Tauri (WebView2 CDP / native OS-window + `tauri-driver`), Android (`adb` + `scrcpy-server`), and iOS Simulator (`xcrun simctl`).
 
 ---
@@ -59,7 +60,13 @@ import {
 } from "@astrake/recorder";
 ```
 
-Subpath exports: `@astrake/recorder`, `@astrake/recorder/playwright`, `@astrake/recorder/adapters`, `@astrake/recorder/emitters`, `@astrake/recorder/ai`, `@astrake/recorder/orchestrator`, `@astrake/recorder/mcp`, and `@astrake/recorder/presets`.
+Subpath exports: `@astrake/recorder`, `@astrake/recorder/playwright`, `@astrake/recorder/adapters`, `@astrake/recorder/emitters`, `@astrake/recorder/ai`, `@astrake/recorder/orchestrator`, `@astrake/recorder/mcp`, `@astrake/recorder/presets`, and `@astrake/recorder/studio`.
+
+### Agent Skill (`/product-video`)
+
+```bash
+npx skills add astrake-india/astrake-recorder --skill product-video --global --yes
+```
 
 ---
 

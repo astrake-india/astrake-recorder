@@ -25,6 +25,19 @@ import {
   renderScene,
 } from "@astrake/recorder-native-bridge";
 import { type BrandKit, DEFAULT_BRAND_KIT, PRODUCT_VERSION } from "@astrake/recorder-shared";
+import {
+  type StudioAspect,
+  type StudioMode,
+  ackReviewFeedback,
+  ingestMediaClip,
+  ingestMediaImage,
+  pollReviewFeedback,
+  previewStudioProject,
+  renderStudioProject,
+  runStudioQa,
+  scaffoldStudioProject,
+  startReviewServer,
+} from "@astrake/recorder-studio";
 import { fromPlaywrightTrace } from "@astrake/recorder-trace-importer";
 
 export const CLI_VERSION = PRODUCT_VERSION;
@@ -140,13 +153,17 @@ export function formatCliUsage(): string {
     "  astrake-recorder <command> [options]",
     "",
     "Commands:",
-    "  record <url>            Capture a web page into an .fscene v1 bundle",
-    "  render <sceneDir>       Render .fscene v1 into MP4/GIF/WebP via native compositor",
-    "  trace <traceZip>        Import Playwright trace.zip into an .fscene v1 bundle",
-    "  emit <sceneDir>         Emit SOP guides, interactive HTML, SCORM zip, or Video Suite",
-    "  models <action> [ids]   Manage local ONNX models (pull | verify | list | clean)",
-    "  mcp                     Start the stdio MCP server (astrake-recorder)",
-    "  doctor                  Inspect native .node addon, encoders, and capabilities",
+    "  record <url>                     Capture a web page into an .fscene v1 bundle",
+    "  render <sceneDir>                Render .fscene v1 into MP4/GIF/WebP via native compositor",
+    "  trace <traceZip>                 Import Playwright trace.zip into an .fscene v1 bundle",
+    "  emit <sceneDir>                  Emit SOP guides, interactive HTML, SCORM zip, or Video Suite",
+    "  studio <init|preview|render> ... Multi-dimensional product video studio workflow",
+    "  media <image|clip> <src> <out>   Normalize images/clips with attribution tracking",
+    "  qa <projectDir> [videoPath]      Run 10-check automated QA gate & export contact sheets",
+    "  review <projectDir> [videoPath]  Start frame-pinned browser review UI (--poll / --ack)",
+    "  models <action> [ids]            Manage local ONNX models (pull | verify | list | clean)",
+    "  mcp                              Start the stdio MCP server (astrake-recorder)",
+    "  doctor                           Inspect native .node addon, encoders, and capabilities",
     "",
     "Global Options:",
     "  -V, --version           Print product version",
@@ -513,6 +530,208 @@ async function handleModels(parsed: ParsedArgs, io: CliIo): Promise<number> {
   return 0;
 }
 
+async function handleStudio(parsed: ParsedArgs, io: CliIo): Promise<number> {
+  const action = (parsed.positionals[1] ?? "").toLowerCase();
+  const projectDir = parsed.positionals[2];
+  const asJson = getBoolFlag(parsed.flags, "json");
+
+  if (!["init", "preview", "render"].includes(action) || !projectDir) {
+    writeErr(
+      io,
+      "Usage: astrake-recorder studio <init|preview|render> <projectDir> [--mode ...] [--aspect 16:9|9:16|1:1] [--brand ...] [--draft] [--emit sop,interactive,scorm]",
+    );
+    return 1;
+  }
+
+  if (action === "init") {
+    const modeRaw = (getStringFlag(parsed.flags, "mode") ?? "demo") as StudioMode;
+    const aspectRaw = (getStringFlag(parsed.flags, "aspect") ?? "16:9") as StudioAspect;
+    const out = scaffoldStudioProject(projectDir, {
+      mode: modeRaw,
+      aspect: aspectRaw,
+      brand: getStringFlag(parsed.flags, "brand"),
+      title: getStringFlag(parsed.flags, "title"),
+      voice: getStringFlag(parsed.flags, "voice"),
+    });
+    if (asJson) {
+      writeOut(io, JSON.stringify(out, null, 2));
+    } else {
+      writeOut(io, `Initialized studio project at ${out.projectDir} (script: ${out.scriptPath})`);
+    }
+    return 0;
+  }
+
+  if (action === "preview") {
+    const out = await previewStudioProject({
+      projectDir,
+      brand: getStringFlag(parsed.flags, "brand"),
+      aspect: getStringFlag(parsed.flags, "aspect") as StudioAspect | undefined,
+      frameCount: getNumberFlag(parsed.flags, "frames"),
+      ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+    });
+    if (asJson) {
+      writeOut(io, JSON.stringify(out, null, 2));
+    } else {
+      writeOut(
+        io,
+        `Preview ready (${out.framePaths.length} frames, ${out.durationSec.toFixed(1)}s) -> ${out.contactSheetPath}`,
+      );
+    }
+    return 0;
+  }
+
+  const emitList = getStringListFlag(parsed.flags, "emit") as Array<
+    "sop" | "interactive" | "scorm"
+  >;
+  const out = await renderStudioProject({
+    projectDir,
+    brand: getStringFlag(parsed.flags, "brand"),
+    aspect: getStringFlag(parsed.flags, "aspect") as StudioAspect | undefined,
+    draft: getBoolFlag(parsed.flags, "draft"),
+    noVoice: getBoolFlag(parsed.flags, "no-voice"),
+    noCaptions: getBoolFlag(parsed.flags, "no-captions"),
+    ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+    emitFormats: emitList.length > 0 ? emitList : undefined,
+  });
+  if (asJson) {
+    writeOut(io, JSON.stringify(out, null, 2));
+  } else {
+    writeOut(
+      io,
+      `Rendered ${out.videoPath} (${out.width}x${out.height} @ ${out.fps}fps, ${out.durationSec.toFixed(2)}s, ${out.encoderUsed})`,
+    );
+  }
+  return 0;
+}
+
+async function handleMedia(parsed: ParsedArgs, io: CliIo): Promise<number> {
+  const action = (parsed.positionals[1] ?? "").toLowerCase();
+  const source = parsed.positionals[2];
+  const outPath = parsed.positionals[3];
+  const asJson = getBoolFlag(parsed.flags, "json");
+
+  if (!["image", "clip"].includes(action) || !source || !outPath) {
+    writeErr(
+      io,
+      'Usage: astrake-recorder media <image|clip> <source> <outPath> [--credit "..."] [--start 0] [--duration 6]',
+    );
+    return 1;
+  }
+
+  const entry =
+    action === "image"
+      ? await ingestMediaImage({
+          source,
+          outPath,
+          credit: getStringFlag(parsed.flags, "credit"),
+          maxDimensionPx: getNumberFlag(parsed.flags, "max-dim"),
+          ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+        })
+      : await ingestMediaClip({
+          source,
+          outPath,
+          credit: getStringFlag(parsed.flags, "credit"),
+          startSec: getNumberFlag(parsed.flags, "start"),
+          durationSec: getNumberFlag(parsed.flags, "duration"),
+          fps: getNumberFlag(parsed.flags, "fps"),
+          keepAudio: getBoolFlag(parsed.flags, "keep-audio"),
+          ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+        });
+
+  if (asJson) {
+    writeOut(io, JSON.stringify(entry, null, 2));
+  } else {
+    writeOut(
+      io,
+      `Normalized ${entry.kind}: ${entry.out} (${entry.width ?? 0}x${entry.height ?? 0})`,
+    );
+  }
+  return 0;
+}
+
+async function handleQa(parsed: ParsedArgs, io: CliIo): Promise<number> {
+  const projectDir = parsed.positionals[1];
+  const videoPath = parsed.positionals[2];
+  const asJson = getBoolFlag(parsed.flags, "json");
+
+  if (!projectDir) {
+    writeErr(io, "Usage: astrake-recorder qa <projectDir> [videoPath] [--json]");
+    return 1;
+  }
+
+  const report = await runStudioQa({
+    projectDir,
+    videoPath,
+    ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+  });
+  if (asJson) {
+    writeOut(io, JSON.stringify(report, null, 2));
+  } else {
+    writeOut(
+      io,
+      `QA ${report.passed ? "PASS" : "FAIL"} (${report.score}) -> ${report.reportMarkdownPath}`,
+    );
+    for (const c of report.checks) {
+      writeOut(io, `  [${c.passed ? "PASS" : "FAIL"}] ${c.label}: ${c.detail}`);
+    }
+  }
+  return report.passed ? 0 : 1;
+}
+
+async function handleReview(parsed: ParsedArgs, io: CliIo): Promise<number> {
+  const projectDir = parsed.positionals[1];
+  const videoPath = parsed.positionals[2];
+  const asJson = getBoolFlag(parsed.flags, "json");
+
+  if (!projectDir) {
+    writeErr(
+      io,
+      "Usage: astrake-recorder review <projectDir> [videoPath] [--port 8791] [--poll] [--ack <batchId>]",
+    );
+    return 1;
+  }
+
+  const workDir = path.join(path.resolve(projectDir), "work");
+  if (getBoolFlag(parsed.flags, "poll")) {
+    const res = pollReviewFeedback(workDir);
+    if (asJson) {
+      writeOut(io, JSON.stringify(res, null, 2));
+    } else {
+      writeOut(
+        io,
+        `Approved=${res.approved}, pending=${res.pendingItems.length}, batches=[${res.pendingBatchIds.join(", ")}]`,
+      );
+    }
+    return 0;
+  }
+
+  const ackId = getStringFlag(parsed.flags, "ack");
+  if (ackId) {
+    const count = ackReviewFeedback(workDir, ackId);
+    if (asJson) {
+      writeOut(io, JSON.stringify({ batchId: ackId, acknowledgedCount: count }, null, 2));
+    } else {
+      writeOut(io, `Acknowledged ${count} feedback item(s) for batch ${ackId}`);
+    }
+    return 0;
+  }
+
+  const handle = await startReviewServer({
+    projectDir,
+    videoPath,
+    port: getNumberFlag(parsed.flags, "port") ?? 8791,
+  });
+  writeOut(io, `Review UI listening at ${handle.url}`);
+  await new Promise<void>((resolve) => {
+    const stop = () => {
+      void handle.close().finally(resolve);
+    };
+    process.once("SIGINT", stop);
+    process.once("SIGTERM", stop);
+  });
+  return 0;
+}
+
 /**
  * Executes the `astrake-recorder` CLI dispatcher.
  */
@@ -547,6 +766,14 @@ export async function runCli(
         return await handleEmit(parsed, io);
       case "models":
         return await handleModels(parsed, io);
+      case "studio":
+        return await handleStudio(parsed, io);
+      case "media":
+        return await handleMedia(parsed, io);
+      case "qa":
+        return await handleQa(parsed, io);
+      case "review":
+        return await handleReview(parsed, io);
       case "mcp": {
         const running = await startMcpStdioServer();
         await new Promise<void>((resolve) => {

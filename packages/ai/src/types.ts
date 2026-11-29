@@ -53,7 +53,7 @@ export interface SynthesizeResult {
   readonly voice: string;
   readonly audio: AudioOutputPayload;
   readonly wordTimings: FSceneWordTiming[];
-  readonly backend: "native-onnx" | "offline-fallback";
+  readonly backend: "native-onnx" | "offline-fallback" | "cloud";
   readonly fallbackReason?: string;
 }
 
@@ -117,6 +117,27 @@ export interface TranslatorProvider {
   readonly name: string;
   readonly isLocal: boolean;
   translate(request: TranslateRequest): Promise<TranslateResult>;
+}
+
+export interface MusicGenerateRequest {
+  readonly prompt: string;
+  readonly durationSec: number;
+  readonly outputPath?: string;
+}
+
+export interface MusicGenerateResult {
+  readonly providerId: string;
+  readonly audioBytes: Uint8Array;
+  readonly mimeType: string;
+  readonly durationMs: number;
+  readonly outputPath?: string;
+}
+
+export interface MusicProvider {
+  readonly id: string;
+  readonly name: string;
+  readonly isLocal: boolean;
+  generate(request: MusicGenerateRequest): Promise<MusicGenerateResult>;
 }
 
 export interface NativeAudioBridge {

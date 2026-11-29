@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Headless studio-grade software demo, SOP, SCORM, and product video SDK",
   "license": "MIT",
   "author": "Astrake India",
@@ -52,6 +52,11 @@
       "types": "./dist/presets.d.ts",
       "import": "./dist/presets.js",
       "require": "./dist/presets.cjs"
+    },
+    "./studio": {
+      "types": "./dist/studio.d.ts",
+      "import": "./dist/studio.js",
+      "require": "./dist/studio.cjs"
     }
   },
   "files": ["dist", "README.md", "LICENSE"],
@@ -79,15 +84,16 @@
     "@astrake/recorder-native-bridge": "workspace:*",
     "@astrake/recorder-orchestrator": "workspace:*",
     "@astrake/recorder-shared": "workspace:*",
+    "@astrake/recorder-studio": "workspace:*",
     "@astrake/recorder-trace-importer": "workspace:*",
     "@astrake/recorder-fixture-demo-app": "workspace:*"
   },
   "optionalDependencies": {
-    "@astrake/recorder-core-win32-x64-msvc": "0.1.0",
-    "@astrake/recorder-core-linux-x64-gnu": "0.1.0",
-    "@astrake/recorder-core-linux-arm64-gnu": "0.1.0",
-    "@astrake/recorder-core-darwin-arm64": "0.1.0",
-    "@astrake/recorder-core-darwin-x64": "0.1.0"
+    "@astrake/recorder-core-win32-x64-msvc": "0.2.0",
+    "@astrake/recorder-core-linux-x64-gnu": "0.2.0",
+    "@astrake/recorder-core-linux-arm64-gnu": "0.2.0",
+    "@astrake/recorder-core-darwin-arm64": "0.2.0",
+    "@astrake/recorder-core-darwin-x64": "0.2.0"
   },
   "repository": {
     "type": "git",

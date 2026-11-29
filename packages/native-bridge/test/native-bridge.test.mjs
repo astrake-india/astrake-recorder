@@ -26,6 +26,8 @@ import {
   renderMultiAspect,
   renderScene,
   resolveNativeBinaryPath,
+  synthesizeAmbientBed,
+  synthesizeSfxTrack,
   synthesizeSpeech,
   verifyMedia,
 } from "../dist/index.js";
@@ -398,5 +400,28 @@ describe("@astrake/recorder-native-bridge", () => {
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }
+  });
+
+  it("synthesizes procedural SFX tracks and ambient beds natively in stereo 48kHz", async () => {
+    const sfx = await synthesizeSfxTrack({
+      totalDurationMs: 1500,
+      cues: [
+        { kind: "click", startMs: 150, gain: 0.8, pan: -0.2 },
+        { kind: "whoosh", startMs: 700, gain: 0.75, pan: 0.2 },
+      ],
+    });
+    assert.equal(sfx.channels, 2);
+    assert.equal(sfx.sampleRateHz, 48000);
+    assert.ok(sfx.durationMs >= 1490);
+    assert.ok(sfx.wavBytes.byteLength > 1000);
+
+    const bed = await synthesizeAmbientBed({
+      mood: "clean",
+      durationMs: 2000,
+    });
+    assert.equal(bed.channels, 2);
+    assert.equal(bed.sampleRateHz, 48000);
+    assert.ok(bed.durationMs >= 1980);
+    assert.ok(bed.wavBytes.byteLength > 1000);
   });
 });

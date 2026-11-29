@@ -293,6 +293,41 @@ export interface CaptureWindowFrameResult {
   outputPath?: string;
 }
 
+export type SfxKind = "click" | "pop" | "tick" | "whoosh" | "zoom" | "impact" | "chime" | "riser";
+
+export type AmbientMood = "clean" | "warm" | "pulse" | "minimal";
+
+export interface SfxCueInput {
+  kind: SfxKind | string;
+  startMs: number;
+  gain?: number;
+  pan?: number;
+  durationMs?: number;
+}
+
+export interface SynthesizeSfxTrackOptions {
+  cues: SfxCueInput[];
+  totalDurationMs: number;
+  sampleRateHz?: number;
+  outputPath?: string;
+}
+
+export interface SynthesizeAmbientBedOptions {
+  mood?: AmbientMood | string;
+  durationMs: number;
+  sampleRateHz?: number;
+  seed?: number;
+  outputPath?: string;
+}
+
+export interface SynthesizeAudioTrackResult {
+  wavBytes: Uint8Array;
+  sampleRateHz: number;
+  channels: number;
+  durationMs: number;
+  outputPath?: string;
+}
+
 export interface RawNativeAddon {
   getNativeVersion(): string;
   probeEncoders(options?: ProbeEncodersOptions): Promise<EncoderProbeResult>;
@@ -374,4 +409,6 @@ export interface RawNativeAddon {
   }): Promise<Omit<TimeStretchPlan, "stretchedTimeline">>;
   listCapturableWindows(): Promise<WindowInfo[]>;
   captureWindowFrame(options?: CaptureWindowFrameOptions): Promise<CaptureWindowFrameResult>;
+  synthesizeSfxTrack(options: SynthesizeSfxTrackOptions): Promise<SynthesizeAudioTrackResult>;
+  synthesizeAmbientBed(options: SynthesizeAmbientBedOptions): Promise<SynthesizeAudioTrackResult>;
 }

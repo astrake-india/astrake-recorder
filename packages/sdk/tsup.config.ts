@@ -10,6 +10,7 @@ export default defineConfig({
     orchestrator: "src/orchestrator.ts",
     mcp: "src/mcp.ts",
     presets: "src/presets.ts",
+    studio: "src/studio.ts",
     "bin/cli": "src/bin/cli.ts",
     "bin/mcp": "src/bin/mcp.ts",
     "worker/browser-worker": "src/worker/browser-worker.ts",
