@@ -32,6 +32,7 @@ import { brandToRecorderBrandKit, resolveStudioBrand } from "./brand.js";
 import {
   captureStagePreviewFrames,
   renderStageToFScene,
+  resolveStudioChromiumLaunchOptions,
   shouldDelegatePlaywrightToNode,
 } from "./frame-step.js";
 import { loadStudioProject, syncSceneTimingsToScript } from "./script.js";
@@ -362,7 +363,7 @@ export async function renderStudioProject(
   const hasStageBeat = spec.scenes.some((s) => s.visual.kind !== "capture");
   const sharedBrowser =
     hasStageBeat && !shouldDelegatePlaywrightToNode()
-      ? await chromium.launch({ headless: true })
+      ? await chromium.launch(resolveStudioChromiumLaunchOptions())
       : undefined;
 
   try {

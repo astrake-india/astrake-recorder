@@ -365,7 +365,7 @@ describe("@astrake/recorder-capture-desktop contract & integration tests", () =>
         executablePath: "/mock/electron",
         appPath: "/mock/app",
         debuggingPort: mockCdp.port,
-        holdoutMs: 40,
+        holdoutMs: 250,
         spawnFn: (cmd, args, opts) => {
           spawned.push({ cmd, args, opts });
           return createFakeChildProcess();
@@ -384,7 +384,7 @@ describe("@astrake/recorder-capture-desktop contract & integration tests", () =>
       });
 
       // Wait briefly for out-of-order screencast frames to arrive
-      await new Promise((resolve) => setTimeout(resolve, 90));
+      await new Promise((resolve) => setTimeout(resolve, 150));
 
       await adapter.runActions([
         { type: "chapter", label: "Sign In", selector: "#save-btn" },

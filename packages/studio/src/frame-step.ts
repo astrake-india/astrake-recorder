@@ -85,9 +85,27 @@ export interface StageDomAuditResult {
   readonly lowContrastWarnings: string[];
 }
 
+export function resolveStudioChromiumLaunchOptions(): Parameters<typeof chromium.launch>[0] {
+  const args = [
+    "--disable-dev-shm-usage",
+    "--disable-background-timer-throttling",
+    "--disable-renderer-backgrounding",
+    "--disable-renderer-priority",
+    "--font-render-hinting=none",
+  ];
+  if (
+    process.platform === "linux" &&
+    typeof process.getuid === "function" &&
+    process.getuid() === 0
+  ) {
+    args.push("--no-sandbox");
+  }
+  return { headless: true, args };
+}
+
 export function shouldDelegatePlaywrightToNode(): boolean {
   const versions = process.versions as Record<string, string | undefined>;
-  return typeof versions.bun === "string" && process.platform === "win32";
+  return typeof versions.bun === "string";
 }
 
 function browserDomAuditEvaluator(args: { w: number; h: number; maxSafeY: number }) {
@@ -187,6 +205,7 @@ async function runPlaywrightJobsInNode(
   const req = createRequire(reqBase);
   const playwrightUrl = pathToFileURL(req.resolve("playwright")).href;
   const nodeExe = resolveNodeExecutable();
+  const launchOptions = resolveStudioChromiumLaunchOptions();
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "astrake-pw-jobs-"));
   const jobsFile = path.join(tmpDir, "jobs.json");
   fs.writeFileSync(jobsFile, JSON.stringify({ jobs }), "utf8");
@@ -203,7 +222,7 @@ const pageErrors = [];
 const layoutViolations = [];
 const lowContrastWarnings = [];
 
-const browser = await chromium.launch({ headless: true });
+const browser = await chromium.launch(${JSON.stringify(launchOptions)});
 try {
   for (const job of payload.jobs) {
     const context = await browser.newContext({
@@ -428,7 +447,8 @@ export async function renderStageToFScene(options: RenderStageToFSceneOptions): 
       }
     } else {
       const ownsBrowser = !options.browser;
-      const browser = options.browser ?? (await chromium.launch({ headless: true }));
+      const browser =
+        options.browser ?? (await chromium.launch(resolveStudioChromiumLaunchOptions()));
       const consoleErrors: string[] = [];
       const pageErrors: string[] = [];
       const context = await browser.newContext({
@@ -635,7 +655,7 @@ export async function captureStagePreviewFrames(options: {
       return { framePaths };
     }
 
-    const browser = await chromium.launch({ headless: true });
+    const browser = await chromium.launch(resolveStudioChromiumLaunchOptions());
     try {
       const page = await browser.newPage({ viewport: { width, height }, deviceScaleFactor: 1 });
       for (const job of jobs) {
