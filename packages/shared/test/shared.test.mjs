@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import {
   BRAND_KIT_SCHEMA_VERSION,
   DEFAULT_BRAND_KIT,
@@ -13,9 +16,16 @@ import {
   parseFSceneTimeline,
 } from "../dist/index.js";
 
+const EXPECTED_VERSION = fs
+  .readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "VERSION"),
+    "utf8",
+  )
+  .trim();
+
 describe("@astrake/recorder-shared contracts", () => {
   it("exposes PRODUCT_VERSION matching root VERSION SSOT", () => {
-    assert.equal(PRODUCT_VERSION, "0.0.0");
+    assert.equal(PRODUCT_VERSION, EXPECTED_VERSION);
   });
 
   it("validates .fscene v1 manifest and 60Hz timeline payloads", () => {

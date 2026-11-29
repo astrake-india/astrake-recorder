@@ -744,7 +744,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-audio"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "ebur128",
  "ndarray",
@@ -760,7 +760,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-core"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "cosmic-text",
  "fast_image_resize",
@@ -775,7 +775,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-encode"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "image",
  "recorder-core",
@@ -787,7 +787,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-napi"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "napi",
  "napi-build",
@@ -803,7 +803,7 @@ dependencies = [
 
 [[package]]
 name = "recorder-os-capture"
-version = "0.0.0"
+version = "0.1.0"
 dependencies = [
  "image",
  "recorder-core",

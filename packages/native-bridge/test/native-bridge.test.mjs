@@ -4,7 +4,15 @@ import { createRequire } from "node:module";
 import os from "node:os";
 import path from "node:path";
 import { describe, it } from "node:test";
+import { fileURLToPath } from "node:url";
 import zlib from "node:zlib";
+
+const EXPECTED_VERSION = fs
+  .readFileSync(
+    path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "..", "VERSION"),
+    "utf8",
+  )
+  .trim();
 
 import {
   NATIVE_BRIDGE_VERSION,
@@ -91,7 +99,7 @@ function createSyntheticScene(rootDir) {
 
   const manifest = {
     schemaVersion: "1.0.0",
-    producerVersion: "0.0.0",
+    producerVersion: EXPECTED_VERSION,
     sessionId: "bridge-e2e",
     createdAt: "2026-11-28T00:00:00Z",
     target: {
@@ -193,10 +201,10 @@ describe("@astrake/recorder-native-bridge", () => {
     const resolved = resolveNativeBinaryPath();
     assert.ok(fs.existsSync(resolved), `Native binary must exist at ${resolved}`);
     assert.equal(getNativeVersion(), NATIVE_BRIDGE_VERSION);
-    assert.equal(getNativeVersion(), "0.0.0");
+    assert.equal(getNativeVersion(), EXPECTED_VERSION);
 
     const cjs = req("../dist/index.cjs");
-    assert.equal(cjs.getNativeVersion(), "0.0.0");
+    assert.equal(cjs.getNativeVersion(), EXPECTED_VERSION);
   });
 
   it("probes GPL-free encoders and rejects GPL software encoders", async () => {

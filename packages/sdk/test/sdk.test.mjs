@@ -17,6 +17,9 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const SDK_ROOT = path.resolve(__dirname, "..");
 const DIST_DIR = path.join(SDK_ROOT, "dist");
 const CLI_BIN = path.join(DIST_DIR, "bin", "cli.js");
+const EXPECTED_VERSION = fs
+  .readFileSync(path.resolve(__dirname, "..", "..", "..", "VERSION"), "utf8")
+  .trim();
 
 function createGradientPng(width, height, baseRgb) {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -133,9 +136,9 @@ describe("@astrake/recorder SDK facade", () => {
     }
 
     const rootSdk = await import(pathToFileURL(path.join(DIST_DIR, "index.js")).href);
-    assert.equal(rootSdk.PRODUCT_VERSION, "0.0.0");
-    assert.equal(rootSdk.SDK_VERSION, "0.0.0");
-    assert.equal(rootSdk.getNativeVersion(), "0.0.0");
+    assert.equal(rootSdk.PRODUCT_VERSION, EXPECTED_VERSION);
+    assert.equal(rootSdk.SDK_VERSION, EXPECTED_VERSION);
+    assert.equal(rootSdk.getNativeVersion(), EXPECTED_VERSION);
 
     const presets = await import(pathToFileURL(path.join(DIST_DIR, "presets.js")).href);
     assert.equal(presets.rekaUiPreset.name, "reka-ui");
@@ -162,13 +165,13 @@ describe("@astrake/recorder SDK facade", () => {
 
   it("runs dist/bin/cli.js --version and doctor under both Node and Bun", async () => {
     const ver = await execFileAsync(process.execPath, [CLI_BIN, "--version"]);
-    assert.equal(ver.stdout.trim(), "0.0.0");
+    assert.equal(ver.stdout.trim(), EXPECTED_VERSION);
 
     const doc = await execFileAsync(process.execPath, [CLI_BIN, "doctor", "--json"]);
     const report = JSON.parse(doc.stdout);
-    assert.equal(report.productVersion, "0.0.0");
+    assert.equal(report.productVersion, EXPECTED_VERSION);
     assert.equal(report.nativeAddon.available, true);
-    assert.equal(report.nativeAddon.version, "0.0.0");
+    assert.equal(report.nativeAddon.version, EXPECTED_VERSION);
     assert.ok(report.encoders?.selectedH264 || report.encoders?.selectedAv1);
   });
 

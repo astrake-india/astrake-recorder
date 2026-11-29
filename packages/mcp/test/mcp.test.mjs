@@ -12,6 +12,9 @@ import { MCP_VERSION } from "../dist/index.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const MCP_BIN_PATH = path.resolve(__dirname, "..", "dist", "bin.js");
+const EXPECTED_VERSION = fs
+  .readFileSync(path.resolve(__dirname, "..", "..", "..", "VERSION"), "utf8")
+  .trim();
 
 function createGradientPng(width, height, baseRgb) {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -103,7 +106,7 @@ function parseToolJson(callResult) {
 
 describe("@astrake/recorder-mcp", () => {
   it("spawns stdio MCP server, exposes all 10 tools, and executes end-to-end workflows", async () => {
-    assert.equal(MCP_VERSION, "0.0.0");
+    assert.equal(MCP_VERSION, EXPECTED_VERSION);
     assert.ok(fs.existsSync(MCP_BIN_PATH), `Expected MCP bin at ${MCP_BIN_PATH}`);
 
     const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), "astrake-mcp-test-"));
@@ -112,13 +115,13 @@ describe("@astrake/recorder-mcp", () => {
       args: [MCP_BIN_PATH],
       stderr: "pipe",
     });
-    const client = new Client({ name: "astrake-mcp-test-client", version: "0.0.0" });
+    const client = new Client({ name: "astrake-mcp-test-client", version: EXPECTED_VERSION });
 
     try {
       await client.connect(transport);
       const serverVersion = client.getServerVersion();
       assert.equal(serverVersion?.name, "astrake-recorder");
-      assert.equal(serverVersion?.version, "0.0.0");
+      assert.equal(serverVersion?.version, EXPECTED_VERSION);
 
       const listed = await client.listTools();
       const toolNames = listed.tools.map((t) => t.name).sort();
@@ -138,9 +141,9 @@ describe("@astrake/recorder-mcp", () => {
       }
 
       const doctorRes = parseToolJson(await client.callTool({ name: "doctor", arguments: {} }));
-      assert.equal(doctorRes.productVersion, "0.0.0");
+      assert.equal(doctorRes.productVersion, EXPECTED_VERSION);
       assert.equal(doctorRes.nativeAddon.available, true);
-      assert.equal(doctorRes.nativeAddon.version, "0.0.0");
+      assert.equal(doctorRes.nativeAddon.version, EXPECTED_VERSION);
       assert.ok(doctorRes.encoders?.selectedH264 || doctorRes.encoders?.selectedAv1);
 
       const traceZipPath = path.join(tmpRoot, "sample.trace.zip");

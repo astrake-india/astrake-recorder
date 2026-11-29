@@ -13,6 +13,9 @@ import { CLI_VERSION, runCli } from "../dist/index.js";
 const execFileAsync = promisify(execFile);
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const CLI_BIN = path.resolve(__dirname, "..", "dist", "bin.js");
+const EXPECTED_VERSION = fs
+  .readFileSync(path.resolve(__dirname, "..", "..", "..", "VERSION"), "utf8")
+  .trim();
 
 function createGradientPng(width, height, baseRgb) {
   const signature = Buffer.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -96,8 +99,8 @@ function createSampleTraceZip(zipPath) {
 }
 
 describe("@astrake/recorder-cli", () => {
-  it("prints SSOT product version 0.0.0 via runCli and subprocess", async () => {
-    assert.equal(CLI_VERSION, "0.0.0");
+  it("prints SSOT product version matching VERSION via runCli and subprocess", async () => {
+    assert.equal(CLI_VERSION, EXPECTED_VERSION);
 
     let out = "";
     const code = await runCli(["--version"], {
@@ -109,21 +112,21 @@ describe("@astrake/recorder-cli", () => {
       stderr: { write: () => {} },
     });
     assert.equal(code, 0);
-    assert.equal(out.trim(), "0.0.0");
+    assert.equal(out.trim(), EXPECTED_VERSION);
 
     const sub = await execFileAsync(process.execPath, [CLI_BIN, "--version"]);
-    assert.equal(sub.stdout.trim(), "0.0.0");
+    assert.equal(sub.stdout.trim(), EXPECTED_VERSION);
 
     const subShort = await execFileAsync(process.execPath, [CLI_BIN, "-V"]);
-    assert.equal(subShort.stdout.trim(), "0.0.0");
+    assert.equal(subShort.stdout.trim(), EXPECTED_VERSION);
   });
 
   it("runs doctor subprocess and reports native .node, encoders, and capabilities", async () => {
     const res = await execFileAsync(process.execPath, [CLI_BIN, "doctor", "--json"]);
     const report = JSON.parse(res.stdout);
-    assert.equal(report.productVersion, "0.0.0");
+    assert.equal(report.productVersion, EXPECTED_VERSION);
     assert.equal(report.nativeAddon.available, true);
-    assert.equal(report.nativeAddon.version, "0.0.0");
+    assert.equal(report.nativeAddon.version, EXPECTED_VERSION);
     assert.ok(report.encoders?.selectedH264 || report.encoders?.selectedAv1);
     assert.ok(Array.isArray(report.models?.packs));
   });

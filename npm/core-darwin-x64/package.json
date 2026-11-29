@@ -1,11 +1,21 @@
 {
   "name": "@astrake/recorder-core-darwin-x64",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "Prebuilt native binary for @astrake/recorder on macOS x64",
   "license": "MIT",
   "author": "Astrake India",
   "os": ["darwin"],
   "cpu": ["x64"],
   "main": "astrake-recorder-core.darwin-x64.node",
-  "files": ["*.node", "README.md", "LICENSE"]
+  "files": ["*.node", "README.md", "LICENSE"],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/astrake-india/astrake-recorder.git",
+    "directory": "npm/core-darwin-x64"
+  },
+  "homepage": "https://github.com/astrake-india/astrake-recorder#readme",
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org/",
+    "access": "public"
+  }
 }

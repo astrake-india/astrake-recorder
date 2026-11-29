@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-mcp",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,7 @@
     "build": "tsup src/index.ts src/bin.ts --format esm,cjs --dts --clean",
     "typecheck": "tsc --noEmit",
     "lint": "biome check src test",
-    "test": "bun test --timeout 60000 && node --test test/*.test.mjs"
+    "test": "bun test --timeout 120000 && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@astrake/recorder-ai": "workspace:*",

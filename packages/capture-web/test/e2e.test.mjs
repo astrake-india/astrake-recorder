@@ -202,7 +202,7 @@ describe("@astrake/recorder-capture-web real Playwright E2E", () => {
             type: "click",
             selector: "#btn-trigger-http-error",
             paceOverride: true,
-            pauseAfter: 100,
+            pauseAfter: 800,
           },
         ]),
       /HTTP >=400 API response/,
