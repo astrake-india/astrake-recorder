@@ -67,12 +67,9 @@ jobs:
             npm-dir: npm/core-darwin-arm64
             cdylib: librecorder_napi.dylib
             can_smoke: true
-          - target: darwin-x64
-            os: macos-latest
-            rust-target: x86_64-apple-darwin
-            npm-dir: npm/core-darwin-x64
-            cdylib: librecorder_napi.dylib
-            can_smoke: false
+            extra-target: darwin-x64
+            extra-rust-target: x86_64-apple-darwin
+            extra-npm-dir: npm/core-darwin-x64
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
@@ -87,7 +84,7 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: ${{ matrix.rust-target }}
+          targets: ${{ matrix.extra-rust-target != '' && format('{0},{1}', matrix.rust-target, matrix.extra-rust-target) || matrix.rust-target }}
 
       - uses: actions/cache@v4
         with:
@@ -123,6 +120,23 @@ jobs:
         with:
           name: native-${{ matrix.target }}
           path: ${{ matrix.npm-dir }}/astrake-recorder-core.${{ matrix.target }}.node
+          if-no-files-found: error
+
+      - name: Build native binary for ${{ matrix.extra-target }}
+        if: ${{ matrix.extra-target != '' }}
+        shell: bash
+        run: |
+          cargo build --release --package recorder-napi --target "${{ matrix.extra-rust-target }}"
+          mkdir -p "${{ matrix.extra-npm-dir }}"
+          cp "target/${{ matrix.extra-rust-target }}/release/${{ matrix.cdylib }}" "${{ matrix.extra-npm-dir }}/astrake-recorder-core.${{ matrix.extra-target }}.node"
+          ls -lh "${{ matrix.extra-npm-dir }}/astrake-recorder-core.${{ matrix.extra-target }}.node"
+
+      - name: Upload native artifact (${{ matrix.extra-target }})
+        if: ${{ matrix.extra-target != '' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.extra-target }}
+          path: ${{ matrix.extra-npm-dir }}/astrake-recorder-core.${{ matrix.extra-target }}.node
           if-no-files-found: error
 
   publish:
