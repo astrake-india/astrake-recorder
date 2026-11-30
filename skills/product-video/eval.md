@@ -14,8 +14,9 @@ Verify every item below before delivering a final video to the user.
 7. Do software `capture:` beats show sharp 60fps spring-camera focus and clean UI states free of errors, overlapping modals, or dead stalls?
 8. Were normalized assets in `media/` visually inspected for crispness and logged with credit in `work/media-sources.json`?
 
-## Audio, QA & Review
-9. Did `astrake-recorder qa` pass **`11/11`** (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`, `narration_overlap`)?
+## Audio, QA, Publish Pack & Review
+9. Did `astrake-recorder qa` pass **`13/13`** (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`, `narration_overlap`, `tail_hold_ratio`, `action_sync_drift`)?
 10. Were `work/qa/contact.jpg` and `work/qa/opening.jpg` visually inspected after the final render?
-11. Were multi-speaker turns, browser-captured app audio/speech, and custom `## Pronunciation` overrides verified collision-free in `work/audio-schedule.json`?
-12. Were all comments pinned in `astrake-recorder review` addressed and acknowledged before final export?
+11. Were multi-speaker turns, browser-captured app audio/speech, dual-script `|| spoken:` overrides, and custom `## Pronunciation` overrides verified collision-free in `work/audio-schedule.json`?
+12. Were `work/youtube-chapters.txt` and `work/thumbnail.png` (`< 2 MB`, `1280x720`, when `--thumbnail` / `publish-pack` is requested) inspected and verified?
+13. Were all comments pinned in `astrake-recorder review` addressed and acknowledged before final export?

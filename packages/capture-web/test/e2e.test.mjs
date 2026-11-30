@@ -299,4 +299,56 @@ describe("@astrake/recorder-capture-web real Playwright E2E", () => {
       await new Promise((resolve) => srv.close(resolve));
     }
   });
+
+  it("supports deterministic rAF scrollTo, exact pacing without closing tail, and numeric zoom metadata", async () => {
+    const html = `<!doctype html>
+<html>
+  <body style="margin:0;height:2800px;background:#09090b;color:#f8fafc;font-family:sans-serif;">
+    <div style="height:2400px;padding:32px;">Top Spacer</div>
+    <button id="bottom-btn" data-clicked="0" onclick="this.dataset.clicked='1'">Bottom Action</button>
+    <div style="height:300px;">Footer</div>
+  </body>
+</html>`;
+
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const addr = srv.address();
+    const url = `http://127.0.0.1:${addr.port}/`;
+
+    try {
+      const started = await worker.startRecording({
+        url,
+        outputDir: tmpRoot,
+        filename: "scroll-exact-check",
+        pacing: "exact",
+        strict: true,
+      });
+      const out = await worker.interact(started.sessionId, [
+        { type: "wait", ms: 80 },
+        { type: "scrollTo", fraction: 1, durationMs: 220, easing: "linear", pauseAfter: 40 },
+        { type: "scrollTo", y: 0, durationMs: 180, easing: "easeInOut" },
+        { type: "click", selector: "#bottom-btn", zoom: 1.35, pauseAfter: 40 },
+        { type: "wait", id: "tail-exact", ms: 90 },
+      ]);
+      const stopped = await worker.stopRecording(started.sessionId);
+
+      assert.ok(out[1]?.includes("scrolledTo (y="));
+      assert.ok(out[2]?.includes("scrolledTo (y=0"));
+      const scrollActs = stopped.timeline.actionEvents.filter((a) => a.type === "scroll");
+      assert.equal(scrollActs.length, 2);
+      const clickAct = stopped.timeline.actionEvents.find((a) => a.type === "click");
+      assert.equal(clickAct?.metadata?.zoom, 1.35);
+      const tailWait = stopped.timeline.actionEvents.find((a) => a.id === "tail-exact");
+      assert.ok(tailWait, "expected tail-exact wait action");
+      assert.ok(
+        (tailWait.endTimestampMs ?? 0) - tailWait.timestampMs < 500,
+        "expected exact wait ms=90 without clamping up to 800ms",
+      );
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
+  });
 });

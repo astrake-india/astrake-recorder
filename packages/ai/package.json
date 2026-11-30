@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-ai",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "license": "MIT",
   "type": "module",
@@ -22,7 +22,11 @@
     "test": "bun test && node --test test/*.test.mjs"
   },
   "dependencies": {
-    "@astrake/recorder-shared": "workspace:*"
+    "@astrake/recorder-shared": "workspace:*",
+    "ws": "^8.18.0"
+  },
+  "devDependencies": {
+    "@types/ws": "^8.18.0"
   },
   "author": "Astrake India"
 }

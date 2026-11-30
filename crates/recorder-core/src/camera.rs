@@ -2,6 +2,24 @@ use serde::{Deserialize, Serialize};
 
 use crate::fscene::{DomRect, FSceneActionEvent, FSceneActionType, FScenePointerSample};
 
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum IdleHoldMotion {
+    None,
+    Subtle,
+    KenBurns,
+}
+
+impl IdleHoldMotion {
+    pub fn default_for_zoom(enable_zoom: bool) -> Self {
+        if enable_zoom {
+            Self::Subtle
+        } else {
+            Self::None
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct SpringConfig {
@@ -96,6 +114,7 @@ impl CameraTimeline {
         pointers: &[FScenePointerSample],
         spring: SpringConfig,
         enable_zoom: bool,
+        idle_hold_motion: IdleHoldMotion,
     ) -> Self {
         let sw = (src_w.max(1)) as f64;
         let sh = (src_h.max(1)) as f64;
@@ -108,7 +127,11 @@ impl CameraTimeline {
         } else {
             Vec::new()
         };
-        let idle_holds = build_idle_hold_windows(actions);
+        let idle_holds = if idle_hold_motion == IdleHoldMotion::None {
+            Vec::new()
+        } else {
+            build_idle_hold_windows(actions)
+        };
 
         let mut sx = SpringAxis::new(sw * 0.5);
         let mut sy = SpringAxis::new(sh * 0.5);
@@ -117,7 +140,15 @@ impl CameraTimeline {
 
         for step in 0..total_steps {
             let t_ms = step as f64 * sample_dt_ms;
-            let (tx, ty, tz) = target_at_time(t_ms, &chains, &idle_holds, pointers, sw, sh);
+            let (tx, ty, tz) = target_at_time(
+                t_ms,
+                &chains,
+                &idle_holds,
+                idle_hold_motion,
+                pointers,
+                sw,
+                sh,
+            );
             let dt_s = sample_dt_ms / 1000.0;
             sx.step(tx, dt_s, spring);
             sy.step(ty, dt_s, spring);
@@ -228,7 +259,33 @@ fn build_zoom_chains(
             continue;
         }
 
-        let (tx, ty, target_zoom) = resolve_action_target(action, pointers, src_w, src_h, max_zoom);
+        let zoom_meta = action.metadata.as_ref().and_then(|m| m.get("zoom"));
+        let explicit_zoom = match zoom_meta {
+            Some(serde_json::Value::Bool(false)) => {
+                // Close any preceding zoom chain so modal/header clicks with zoom:false return to 1.0x
+                if let Some(last) = chains.last_mut() {
+                    last.end_ms = last.end_ms.min(action.timestamp_ms - 80.0).max(last.start_ms);
+                }
+                continue;
+            }
+            Some(serde_json::Value::Number(n)) => match n.as_f64() {
+                Some(z) if z.is_finite() && z <= 1.0 => {
+                    if let Some(last) = chains.last_mut() {
+                        last.end_ms = last
+                            .end_ms
+                            .min(action.timestamp_ms - 80.0)
+                            .max(last.start_ms);
+                    }
+                    continue;
+                }
+                Some(z) if z.is_finite() => Some(z.clamp(1.0, max_zoom.max(1.0))),
+                _ => None,
+            },
+            _ => None,
+        };
+
+        let (tx, ty, target_zoom) =
+            resolve_action_target(action, pointers, src_w, src_h, max_zoom, explicit_zoom);
         let action_start = (action.timestamp_ms - LEAD_IN_MS).max(0.0);
         let action_end = action.end_timestamp_ms.unwrap_or(action.timestamp_ms) + HOLD_TAIL_MS;
 
@@ -256,16 +313,21 @@ fn resolve_action_target(
     src_w: f64,
     src_h: f64,
     max_zoom: f64,
+    zoom_override: Option<f64>,
 ) -> (f64, f64, f64) {
     if let Some(rect) = action.rect {
         let (cx, cy) = rect_center(rect);
-        let ratio = (rect.width * rect.height) / (src_w * src_h).max(1.0);
-        let zoom = if ratio < 0.02 {
-            max_zoom.min(1.75)
-        } else if ratio < 0.10 {
-            max_zoom.min(1.50)
+        let zoom = if let Some(explicit) = zoom_override {
+            explicit
         } else {
-            max_zoom.min(1.28)
+            let ratio = (rect.width * rect.height) / (src_w * src_h).max(1.0);
+            if ratio < 0.02 {
+                max_zoom.min(1.75)
+            } else if ratio < 0.10 {
+                max_zoom.min(1.50)
+            } else {
+                max_zoom.min(1.28)
+            }
         };
         return (cx.clamp(0.0, src_w), cy.clamp(0.0, src_h), zoom.max(1.0));
     }
@@ -274,11 +336,11 @@ fn resolve_action_target(
         return (
             px.clamp(0.0, src_w),
             py.clamp(0.0, src_h),
-            max_zoom.clamp(1.0, 1.55),
+            zoom_override.unwrap_or_else(|| max_zoom.clamp(1.0, 1.55)),
         );
     }
 
-    (src_w * 0.5, src_h * 0.5, 1.0)
+    (src_w * 0.5, src_h * 0.5, zoom_override.unwrap_or(1.0))
 }
 
 fn rect_center(rect: DomRect) -> (f64, f64) {
@@ -343,6 +405,7 @@ fn target_at_time(
     t_ms: f64,
     chains: &[ZoomChainWindow],
     idle_holds: &[IdleHoldWindow],
+    idle_hold_motion: IdleHoldMotion,
     pointers: &[FScenePointerSample],
     src_w: f64,
     src_h: f64,
@@ -361,21 +424,38 @@ fn target_at_time(
             return (chosen.1, chosen.2, chosen.3);
         }
     }
-    for hold in idle_holds {
-        if t_ms >= hold.start_ms && t_ms <= hold.end_ms {
-            // Smooth documentary Ken Burns breathing (1.05x..1.085x + quadrature pan) so
-            // long stretched holds have headroom to pan and never hit zero-velocity troughs.
-            let elapsed_sec = ((t_ms - hold.start_ms) / 1000.0).max(0.0);
-            let cycle = elapsed_sec * 1.35;
-            let base_pos = (src_w * 0.5, src_h * 0.5);
-            let drift_x = src_w * 0.022 * (cycle * 0.85 + 0.4).sin();
-            let drift_y = src_h * 0.012 * (cycle * 0.65).cos();
-            let drift_zoom = 1.05 + 0.035 * (0.5 - 0.5 * cycle.cos());
-            return (
-                (base_pos.0 + drift_x).clamp(0.0, src_w),
-                (base_pos.1 + drift_y).clamp(0.0, src_h),
-                drift_zoom,
-            );
+    if idle_hold_motion != IdleHoldMotion::None {
+        for hold in idle_holds {
+            if t_ms >= hold.start_ms && t_ms <= hold.end_ms {
+                let elapsed_sec = ((t_ms - hold.start_ms) / 1000.0).max(0.0);
+                let base_pos = (src_w * 0.5, src_h * 0.5);
+                let (drift_x, drift_y, drift_zoom) = match idle_hold_motion {
+                    IdleHoldMotion::None => (0.0, 0.0, 1.0),
+                    IdleHoldMotion::Subtle => {
+                        // Gentle 6s documentary drift (<= 1.03x) with staggered phases so UI
+                        // dashboards stay crisp while avoiding simultaneous zero-velocity stops.
+                        let cycle = elapsed_sec * (std::f64::consts::TAU / 6.0);
+                        (
+                            src_w * 0.016 * (cycle * 0.92 + 0.4).sin(),
+                            src_h * 0.009 * (cycle * 0.68 + 1.1).cos(),
+                            1.012 + 0.018 * (0.5 - 0.5 * (cycle + 0.8).sin()),
+                        )
+                    }
+                    IdleHoldMotion::KenBurns => {
+                        let cycle = elapsed_sec * 1.35;
+                        (
+                            src_w * 0.022 * (cycle * 0.85 + 0.4).sin(),
+                            src_h * 0.012 * (cycle * 0.65).cos(),
+                            1.05 + 0.035 * (0.5 - 0.5 * cycle.cos()),
+                        )
+                    }
+                };
+                return (
+                    (base_pos.0 + drift_x).clamp(0.0, src_w),
+                    (base_pos.1 + drift_y).clamp(0.0, src_h),
+                    drift_zoom,
+                );
+            }
         }
     }
     // When zoomed out (1.0), still track pointer gently for portrait/square auto-pan

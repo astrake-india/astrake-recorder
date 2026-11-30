@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Headless studio-grade software demo, SOP, SCORM, and product video SDK",
   "license": "MIT",
   "author": "Astrake India",
@@ -71,6 +71,7 @@
     "@modelcontextprotocol/sdk": "^1.27.1",
     "fflate": "^0.8.2",
     "playwright": "^1.52.0",
+    "ws": "^8.18.0",
     "zod": "^3.24.2"
   },
   "devDependencies": {
@@ -89,11 +90,11 @@
     "@astrake/recorder-fixture-demo-app": "workspace:*"
   },
   "optionalDependencies": {
-    "@astrake/recorder-core-win32-x64-msvc": "0.3.0",
-    "@astrake/recorder-core-linux-x64-gnu": "0.3.0",
-    "@astrake/recorder-core-linux-arm64-gnu": "0.3.0",
-    "@astrake/recorder-core-darwin-arm64": "0.3.0",
-    "@astrake/recorder-core-darwin-x64": "0.3.0"
+    "@astrake/recorder-core-win32-x64-msvc": "0.4.0",
+    "@astrake/recorder-core-linux-x64-gnu": "0.4.0",
+    "@astrake/recorder-core-linux-arm64-gnu": "0.4.0",
+    "@astrake/recorder-core-darwin-arm64": "0.4.0",
+    "@astrake/recorder-core-darwin-x64": "0.4.0"
   },
   "repository": {
     "type": "git",

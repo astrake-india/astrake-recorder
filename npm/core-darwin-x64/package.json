@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-core-darwin-x64",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Prebuilt native binary for @astrake/recorder on macOS x64",
   "license": "MIT",
   "author": "Astrake India",

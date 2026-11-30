@@ -25,6 +25,7 @@ import {
   type FSceneViewport,
   PRODUCT_VERSION,
   type PacingPauseMap,
+  type PacingPresetName,
   type PacingProfile,
   type PacingRule,
   parseFSceneManifest,
@@ -41,6 +42,7 @@ import {
   computeKeystrokeDelay,
   createRng,
   moveMouseHuman,
+  resolvePacingProfile,
   resolvePauseMs,
   resolveWaitMs,
   typeHuman,
@@ -80,8 +82,10 @@ export interface StartWebRecordingOptions {
   allowedHttpErrors?: string[];
   allowedConsoleErrors?: string[];
   legacyDomCursor?: boolean;
-  pacing?: PacingProfile;
+  pacing?: PacingPresetName | PacingProfile;
   pacingRules?: PacingRule[];
+  scrollMarginPx?: number;
+  smoothPreClickScroll?: boolean;
   headless?: boolean;
   captureAudio?: boolean;
   interceptSpeechSynthesis?: boolean;
@@ -115,13 +119,24 @@ export interface WebActionBase {
   paceOverride?: boolean;
   pauseAfter?: number;
   timeout?: number;
-  zoom?: boolean;
+  zoom?: boolean | number;
 }
+
+export type ScrollEasing = "linear" | "easeInOut";
 
 export type WebRecorderAction =
   | (WebActionBase & { type: "wait"; ms?: number })
   | (WebActionBase & { type: "waitForAudioIdle"; timeout?: number })
   | (WebActionBase & { type: "scroll"; x?: number; y?: number; smooth?: boolean })
+  | (WebActionBase & {
+      type: "scrollTo";
+      y?: number;
+      fraction?: number;
+      selector?: string;
+      containerSelector?: string;
+      durationMs?: number;
+      easing?: ScrollEasing;
+    })
   | (WebActionBase & { type: "click"; selector: string })
   | (WebActionBase & { type: "hover"; selector: string })
   | (WebActionBase & {
@@ -188,6 +203,8 @@ interface ActiveWebSession {
   preset: WebUiPreset;
   pacing: PacingProfile;
   pacingRules?: PacingRule[];
+  scrollMarginPx: number;
+  smoothPreClickScroll: boolean;
   telemetry: TelemetryCollector;
   target: FSceneTarget;
   captureAudio: boolean;
@@ -658,6 +675,8 @@ function mapActionType(actionType: WebRecorderAction["type"]): FSceneActionType 
   switch (actionType) {
     case "datePicker":
       return "select";
+    case "scrollTo":
+      return "scroll";
     case "waitForSelector":
     case "waitForAudioIdle":
       return "wait";
@@ -669,6 +688,118 @@ function mapActionType(actionType: WebRecorderAction["type"]): FSceneActionType 
       return "custom";
     default:
       return actionType;
+  }
+}
+
+async function glideScroll(
+  page: Page,
+  opts: {
+    y?: number;
+    fraction?: number;
+    selector?: string;
+    containerSelector?: string;
+    durationMs?: number;
+    easing?: "linear" | "easeInOut";
+  },
+): Promise<number> {
+  const durationMs = Math.max(0, Math.round(opts.durationMs ?? 600));
+  const easing = opts.easing ?? "easeInOut";
+  return await page.evaluate(
+    async ({ y, fraction, selector, containerSelector, durMs, easeMode }) => {
+      const container = containerSelector
+        ? (document.querySelector(containerSelector) as HTMLElement | null)
+        : null;
+      const startY = container ? container.scrollTop : window.scrollY;
+      const maxY = container
+        ? Math.max(0, container.scrollHeight - container.clientHeight)
+        : Math.max(0, document.documentElement.scrollHeight - window.innerHeight);
+
+      let targetY = startY;
+      if (typeof fraction === "number" && Number.isFinite(fraction)) {
+        targetY = Math.max(0, Math.min(maxY, maxY * Math.max(0, Math.min(1, fraction))));
+      } else if (typeof y === "number" && Number.isFinite(y)) {
+        targetY = Math.max(0, Math.min(maxY, y));
+      } else if (selector) {
+        const el = document.querySelector(selector);
+        if (el) {
+          const rect = el.getBoundingClientRect();
+          if (container) {
+            const cRect = container.getBoundingClientRect();
+            const desiredTop =
+              container.scrollTop + (rect.top - cRect.top) - container.clientHeight * 0.35;
+            targetY = Math.max(0, Math.min(maxY, desiredTop));
+          } else {
+            const desiredTop = window.scrollY + rect.top - window.innerHeight * 0.35;
+            targetY = Math.max(0, Math.min(maxY, desiredTop));
+          }
+        }
+      }
+
+      const delta = targetY - startY;
+      const applyScroll = (val: number) => {
+        if (container) {
+          container.scrollTop = val;
+        } else {
+          window.scrollTo({ top: val, behavior: "instant" as ScrollBehavior });
+        }
+      };
+
+      if (durMs <= 16 || Math.abs(delta) < 1) {
+        applyScroll(targetY);
+        return Math.round(targetY);
+      }
+
+      await new Promise<void>((resolve) => {
+        const t0 = performance.now();
+        const step = (now: number) => {
+          const t = Math.min(1, (now - t0) / durMs);
+          const eased =
+            easeMode === "linear" ? t : t < 0.5 ? 4 * t * t * t : 1 - (-2 * t + 2) ** 3 / 2;
+          applyScroll(startY + delta * eased);
+          if (t < 1) {
+            requestAnimationFrame(step);
+          } else {
+            applyScroll(targetY);
+            resolve();
+          }
+        };
+        requestAnimationFrame(step);
+      });
+
+      return Math.round(targetY);
+    },
+    {
+      y: opts.y,
+      fraction: opts.fraction,
+      selector: opts.selector,
+      containerSelector: opts.containerSelector,
+      durMs: durationMs,
+      easeMode: easing,
+    },
+  );
+}
+
+async function ensureTargetVisibleSmoothly(
+  page: Page,
+  targetLoc: Locator,
+  selector: string,
+  vh: number,
+  marginPx: number,
+  smooth: boolean,
+): Promise<void> {
+  if (!smooth) {
+    await targetLoc.scrollIntoViewIfNeeded().catch(() => {});
+    return;
+  }
+  const box = await targetLoc.boundingBox().catch(() => null);
+  if (box && box.y >= marginPx && box.y + box.height <= vh - marginPx) {
+    return;
+  }
+  await glideScroll(page, { selector, durationMs: 320, easing: "easeInOut" }).catch(() => {});
+  const afterBox = await targetLoc.boundingBox().catch(() => null);
+  if (!afterBox || afterBox.y < marginPx || afterBox.y + afterBox.height > vh - marginPx) {
+    // Nested scrollable container fallback when window scroll cannot reveal target
+    await targetLoc.scrollIntoViewIfNeeded().catch(() => {});
   }
 }
 
@@ -763,13 +894,16 @@ export async function startRecording(
     allowedHttpErrors = [],
     allowedConsoleErrors = [],
     legacyDomCursor = false,
-    pacing = PACING_PROFILE,
+    pacing: pacingInput = PACING_PROFILE,
     pacingRules,
+    scrollMarginPx = 96,
+    smoothPreClickScroll = true,
     headless,
     captureAudio = false,
     interceptSpeechSynthesis,
     ffmpegPath,
   } = options;
+  const pacing = resolvePacingProfile(pacingInput);
   const shouldInterceptSpeech = interceptSpeechSynthesis ?? captureAudio;
 
   const uiPreset = resolveUiPreset(uiPresetInput);
@@ -1322,6 +1456,8 @@ export async function startRecording(
       preset: uiPreset,
       pacing,
       pacingRules,
+      scrollMarginPx,
+      smoothPreClickScroll,
       telemetry,
       target,
       captureAudio,
@@ -1404,7 +1540,14 @@ export async function interactWithPage(
     if (selector && needsVisibleTarget) {
       const targetLoc = getScopedLocator(page, selector, preset);
       await targetLoc.waitFor({ state: "visible", timeout: action.timeout || 15000 });
-      await targetLoc.scrollIntoViewIfNeeded().catch(() => {});
+      await ensureTargetVisibleSmoothly(
+        page,
+        targetLoc,
+        selector,
+        session.cssViewport.height,
+        session.scrollMarginPx,
+        session.smoothPreClickScroll,
+      );
       await page.waitForTimeout(80);
       rawBbox = await targetLoc.boundingBox();
       targetA11y = await extractA11yInfo(
@@ -1471,8 +1614,32 @@ export async function interactWithPage(
           { x: action.x, y: action.y, smooth: action.smooth },
         );
         pauseMs = resolvePauseMs(action, pacing, pacingRules);
-        await page.waitForTimeout(pauseMs);
+        if (pauseMs > 0) {
+          await page.waitForTimeout(pauseMs);
+        }
         results.push(`scrolled (${action.x || 0}, ${action.y ?? 300})`);
+        break;
+      }
+
+      case "scrollTo": {
+        await page
+          .evaluate(() =>
+            (window as { __astrakeSetTyping?: (v: boolean) => void }).__astrakeSetTyping?.(false),
+          )
+          .catch(() => {});
+        const landedY = await glideScroll(page, {
+          y: action.y,
+          fraction: action.fraction,
+          selector: action.selector,
+          containerSelector: action.containerSelector,
+          durationMs: action.durationMs,
+          easing: action.easing,
+        });
+        pauseMs = resolvePauseMs(action, pacing, pacingRules);
+        if (pauseMs > 0) {
+          await page.waitForTimeout(pauseMs);
+        }
+        results.push(`scrolledTo (y=${landedY}, durationMs=${action.durationMs ?? 600})`);
         break;
       }
 

@@ -29,6 +29,7 @@ import {
   type StudioAspect,
   type StudioMode,
   ackReviewFeedback,
+  generatePublishPack,
   ingestMediaClip,
   ingestMediaImage,
   pollReviewFeedback,
@@ -157,9 +158,9 @@ export function formatCliUsage(): string {
     "  render <sceneDir>                Render .fscene v1 into MP4/GIF/WebP via native compositor",
     "  trace <traceZip>                 Import Playwright trace.zip into an .fscene v1 bundle",
     "  emit <sceneDir>                  Emit SOP guides, interactive HTML, SCORM zip, or Video Suite",
-    "  studio <init|preview|render> ... Multi-dimensional product video studio workflow",
+    "  studio <init|preview|render|publish-pack> ... Multi-dimensional studio & publishing pack",
     "  media <image|clip> <src> <out>   Normalize images/clips with attribution tracking",
-    "  qa <projectDir> [videoPath]      Run 11-check automated QA gate & export contact sheets",
+    "  qa <projectDir> [videoPath]      Run 13-check automated QA gate & export contact sheets",
     "  review <projectDir> [videoPath]  Start frame-pinned browser review UI (--poll / --ack)",
     "  models <action> [ids]            Manage local ONNX models (pull | verify | list | clean)",
     "  mcp                              Start the stdio MCP server (astrake-recorder)",
@@ -558,12 +559,34 @@ async function handleStudio(parsed: ParsedArgs, io: CliIo): Promise<number> {
   const projectDir = parsed.positionals[2];
   const asJson = getBoolFlag(parsed.flags, "json");
 
-  if (!["init", "preview", "render"].includes(action) || !projectDir) {
+  if (!["init", "preview", "render", "publish-pack"].includes(action) || !projectDir) {
     writeErr(
       io,
-      "Usage: astrake-recorder studio <init|preview|render> <projectDir> [--mode ...] [--aspect 16:9|9:16|1:1] [--brand ...] [--draft] [--emit sop,interactive,scorm]",
+      "Usage: astrake-recorder studio <init|preview|render|publish-pack> <projectDir> [--mode ...] [--aspect 16:9|9:16|1:1] [--brand ...] [--draft] [--thumbnail] [--emit sop,interactive,scorm]",
     );
     return 1;
+  }
+
+  if (action === "publish-pack") {
+    const out = await generatePublishPack({
+      projectDir,
+      videoPath: getStringFlag(parsed.flags, "video"),
+      brand: getStringFlag(parsed.flags, "brand"),
+      thumbnail: !getBoolFlag(parsed.flags, "no-thumbnail"),
+      heroScene: getStringFlag(parsed.flags, "hero-scene"),
+      heroSec: getNumberFlag(parsed.flags, "hero-sec"),
+      thumbnailOutPath: getStringFlag(parsed.flags, "out"),
+      ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
+    });
+    if (asJson) {
+      writeOut(io, JSON.stringify(out, null, 2));
+    } else {
+      const thumbNote = out.thumbnailPath
+        ? `, thumbnail=${out.thumbnailPath} (${Math.round((out.thumbnailBytes ?? 0) / 1024)} KB)`
+        : "";
+      writeOut(io, `Publish pack ready: chapters=${out.chaptersPath}${thumbNote}`);
+    }
+    return 0;
   }
 
   if (action === "init") {
@@ -611,6 +634,7 @@ async function handleStudio(parsed: ParsedArgs, io: CliIo): Promise<number> {
     brand: getStringFlag(parsed.flags, "brand"),
     aspect: getStringFlag(parsed.flags, "aspect") as StudioAspect | undefined,
     draft: getBoolFlag(parsed.flags, "draft"),
+    thumbnail: getBoolFlag(parsed.flags, "thumbnail"),
     noVoice: getBoolFlag(parsed.flags, "no-voice"),
     noCaptions: getBoolFlag(parsed.flags, "no-captions"),
     allowLocaleFallback: getBoolFlag(parsed.flags, "allow-locale-fallback"),
@@ -683,9 +707,14 @@ async function handleQa(parsed: ParsedArgs, io: CliIo): Promise<number> {
     return 1;
   }
 
+  const qaProfileRaw = getStringFlag(parsed.flags, "qa-profile")?.toLowerCase();
+  const qaProfile =
+    qaProfileRaw === "dashboard" || qaProfileRaw === "cinematic" ? qaProfileRaw : undefined;
+
   const report = await runStudioQa({
     projectDir,
     videoPath,
+    qaProfile,
     ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
   });
   if (asJson) {

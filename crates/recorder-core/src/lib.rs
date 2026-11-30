@@ -8,7 +8,7 @@ pub mod policy;
 pub mod text;
 
 pub use brand_kit::BrandKit;
-pub use camera::{CameraTimeline, CameraViewport, SpringConfig};
+pub use camera::{CameraTimeline, CameraViewport, IdleHoldMotion, SpringConfig};
 pub use compositor::{
     render_multi_aspect_streaming, RenderAspect, RenderSceneConfig, RenderSummary, StudioCompositor,
 };
@@ -268,6 +268,7 @@ mod tests {
             &[],
             SpringConfig::default(),
             true,
+            IdleHoldMotion::Subtle,
         );
         let vp_zoomed = cam.viewport_at(400.0, 1920, 1080);
         assert!(vp_zoomed.zoom > 1.05);
@@ -301,6 +302,7 @@ mod tests {
             brand_kit: brand,
             spring: SpringConfig::default(),
             enable_camera_zoom: true,
+            idle_hold_motion: None,
             caption_locale: Some("en-US".to_string()),
         };
 
@@ -369,12 +371,32 @@ mod tests {
             &[],
             SpringConfig::default(),
             true,
+            IdleHoldMotion::Subtle,
         );
         let vp_mid = cam_long.viewport_at(1500.0, 1920, 1080);
         assert!(
-            vp_mid.zoom > 1.01,
-            "expected idleHold > 1500ms to apply gentle breathing zoom, got {}",
+            vp_mid.zoom > 1.005 && vp_mid.zoom <= 1.031,
+            "expected idleHold > 1500ms Subtle mode in (1.005, 1.031], got {}",
             vp_mid.zoom
+        );
+
+        let cam_no_zoom = CameraTimeline::solve(
+            1280,
+            720,
+            5000.0,
+            60.0,
+            &long_hold,
+            &[],
+            SpringConfig::default(),
+            false,
+            IdleHoldMotion::default_for_zoom(false),
+        );
+        let vp_flat = cam_no_zoom.viewport_at(2500.0, 1920, 1080);
+        assert!(
+            (vp_flat.zoom - 1.0).abs() < 1e-4 && (vp_flat.center_x - 640.0).abs() < 1e-2,
+            "expected enable_zoom=false to disable idle_holds wobble, got zoom={}, cx={}",
+            vp_flat.zoom,
+            vp_flat.center_x
         );
 
         let short_or_unflagged = vec![
@@ -418,6 +440,7 @@ mod tests {
             &[],
             SpringConfig::default(),
             true,
+            IdleHoldMotion::Subtle,
         );
         let vp_short = cam_plain.viewport_at(600.0, 1920, 1080);
         let vp_unflagged = cam_plain.viewport_at(2400.0, 1920, 1080);
@@ -449,6 +472,7 @@ mod tests {
             brand_kit: brand,
             spring: SpringConfig::default(),
             enable_camera_zoom: false,
+            idle_hold_motion: None,
             caption_locale: Some("en-US".to_string()),
         };
 
@@ -479,6 +503,113 @@ mod tests {
         assert_ne!(
             with_cap_bytes, no_cap_bytes,
             "speaker-tagged caption did not visibly alter the rendered frame"
+        );
+    }
+
+    #[test]
+    fn honors_metadata_zoom_false_and_numeric_override() {
+        let small_modal_trigger = vec![FSceneActionEvent {
+            id: "modal-open".to_string(),
+            timestamp_ms: 400.0,
+            end_timestamp_ms: Some(600.0),
+            action_type: FSceneActionType::Click,
+            selector: Some("#gate-pass".to_string()),
+            label: None,
+            value: None,
+            key: None,
+            url: None,
+            rect: Some(DomRect {
+                x: 900.0,
+                y: 500.0,
+                width: 87.0,
+                height: 25.0,
+            }),
+            a11y: None,
+            pace_hint: None,
+            metadata: Some(serde_json::json!({ "zoom": false })),
+        }];
+        let cam_no_zoom = CameraTimeline::solve(
+            1920,
+            1080,
+            2000.0,
+            60.0,
+            &small_modal_trigger,
+            &[],
+            SpringConfig::default(),
+            true,
+            IdleHoldMotion::Subtle,
+        );
+        let vp_modal = cam_no_zoom.viewport_at(500.0, 1920, 1080);
+        assert!(
+            (vp_modal.zoom - 1.0).abs() < 1e-4,
+            "expected click with zoom=false on 87x25 button to stay at 1.0x, got {}",
+            vp_modal.zoom
+        );
+
+        let custom_zoom_actions = vec![
+            FSceneActionEvent {
+                id: "custom-zoom".to_string(),
+                timestamp_ms: 400.0,
+                end_timestamp_ms: Some(1200.0),
+                action_type: FSceneActionType::Click,
+                selector: Some("#small-btn".to_string()),
+                label: None,
+                value: None,
+                key: None,
+                url: None,
+                rect: Some(DomRect {
+                    x: 900.0,
+                    y: 500.0,
+                    width: 87.0,
+                    height: 25.0,
+                }),
+                a11y: None,
+                pace_hint: None,
+                metadata: Some(serde_json::json!({ "zoom": 1.32 })),
+            },
+            FSceneActionEvent {
+                id: "reset-no-zoom".to_string(),
+                timestamp_ms: 2000.0,
+                end_timestamp_ms: Some(2100.0),
+                action_type: FSceneActionType::Click,
+                selector: Some("#modal-btn".to_string()),
+                label: None,
+                value: None,
+                key: None,
+                url: None,
+                rect: Some(DomRect {
+                    x: 900.0,
+                    y: 500.0,
+                    width: 87.0,
+                    height: 25.0,
+                }),
+                a11y: None,
+                pace_hint: None,
+                metadata: Some(serde_json::json!({ "zoom": false })),
+            },
+        ];
+        let cam_custom = CameraTimeline::solve(
+            1920,
+            1080,
+            3200.0,
+            60.0,
+            &custom_zoom_actions,
+            &[],
+            SpringConfig::default(),
+            true,
+            IdleHoldMotion::Subtle,
+        );
+        let vp_custom = cam_custom.viewport_at(1000.0, 1920, 1080);
+        assert!(
+            (vp_custom.zoom - 1.32).abs() < 0.05,
+            "expected numeric zoom=1.32 instead of 1.75 heuristic, got {}",
+            vp_custom.zoom
+        );
+        let vp_closed = cam_custom.viewport_at(2900.0, 1920, 1080);
+        assert!(
+            vp_closed.zoom < 1.05,
+            "expected subsequent zoom=false click to close active zoom chain, got {}",
+            vp_closed.zoom
         );
     }
 }

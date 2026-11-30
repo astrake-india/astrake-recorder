@@ -9,6 +9,8 @@ export type RenderAspect = "16:9" | "9:16" | "1:1" | `${number}x${number}`;
 
 export type OutputFormat = "mp4-h264" | "mp4-av1" | "mp4-auto" | "gif" | "webp";
 
+export type IdleHoldMotionMode = "none" | "subtle" | "ken-burns";
+
 export interface ProbeEncodersOptions {
   ffmpegPath?: string;
 }
@@ -72,6 +74,7 @@ export interface RenderSceneOptions {
   brandKitJson?: string;
   spring?: SpringCameraOptions;
   enableCameraZoom?: boolean;
+  idleHoldMotion?: IdleHoldMotionMode;
   captionLocale?: string;
   ffmpegPath?: string;
   preferredEncoder?: string;
@@ -94,6 +97,7 @@ export interface RenderMultiAspectOptions {
   brandKitJson?: string;
   spring?: SpringCameraOptions;
   enableCameraZoom?: boolean;
+  idleHoldMotion?: IdleHoldMotionMode;
   captionLocale?: string;
   ffmpegPath?: string;
   preferredEncoder?: string;
@@ -132,6 +136,19 @@ export interface SynthesizeSpeechOptions {
   ortDylibPath?: string;
   allowFallback?: boolean;
   pronunciationOverrides?: Record<string, string>;
+}
+
+export interface SynthesizeIndicSpeechOptions {
+  text: string;
+  speakerId?: number;
+  emotionId?: number;
+  speed?: number;
+  outputPath?: string;
+  modelsDir?: string;
+  modelPath?: string;
+  tokensPath?: string;
+  ortDylibPath?: string;
+  allowFallback?: boolean;
 }
 
 export interface SynthesizeSpeechResult {
@@ -353,6 +370,7 @@ export interface RawNativeAddon {
     springMass?: number;
     maxZoom?: number;
     enableCameraZoom?: boolean;
+    idleHoldMotion?: IdleHoldMotionMode;
     captionLocale?: string;
     ffmpegPath?: string;
     preferredEncoder?: string;
@@ -369,6 +387,7 @@ export interface RawNativeAddon {
     springMass?: number;
     maxZoom?: number;
     enableCameraZoom?: boolean;
+    idleHoldMotion?: IdleHoldMotionMode;
     captionLocale?: string;
     ffmpegPath?: string;
     preferredEncoder?: string;
@@ -376,6 +395,7 @@ export interface RawNativeAddon {
     audioPath?: string;
   }): Promise<MultiAspectRenderResult>;
   synthesizeSpeech(options: SynthesizeSpeechOptions): Promise<SynthesizeSpeechResult>;
+  synthesizeIndicSpeech(options: SynthesizeIndicSpeechOptions): Promise<SynthesizeSpeechResult>;
   alignCaptions(options: {
     audioPath?: string;
     wavBytes?: Buffer;

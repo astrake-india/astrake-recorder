@@ -32,6 +32,7 @@ export default defineConfig({
     "fflate",
     "playwright",
     /^playwright\//,
+    "ws",
     "zod",
     /^zod\//,
   ],

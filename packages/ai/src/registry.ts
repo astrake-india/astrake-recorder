@@ -1,6 +1,11 @@
 import { readFile, writeFile } from "node:fs/promises";
 import type { FSceneCaptionSegment, FSceneWordTiming } from "@astrake/recorder-shared";
-import { KOKORO_VOICE_IDS, ModelManager, resolveModelsDir } from "./models.js";
+import {
+  INDIC_RASA_SUPPORTED_LOCALES,
+  KOKORO_VOICE_IDS,
+  ModelManager,
+  resolveModelsDir,
+} from "./models.js";
 import type {
   AlignRequest,
   AsrProvider,
@@ -113,6 +118,114 @@ export class LocalKokoroTtsProvider implements TtsProvider {
       fallbackReason: modelReady
         ? "Native ONNX audio bridge not attached; used deterministic offline WAV synthesizer."
         : `Kokoro-82M weights not cached in ${this.modelManager.modelsDir}; used deterministic offline WAV synthesizer.`,
+    };
+  }
+}
+
+export class LocalIndicRasaTtsProvider implements TtsProvider {
+  public readonly id = "local-indic-rasa-onnx";
+  public readonly name = "Local CPU ONNX AI4Bharat Indic Rasa-13 (CC-BY-4.0)";
+  public readonly isLocal = true;
+  public readonly supportedLocales = INDIC_RASA_SUPPORTED_LOCALES;
+
+  private readonly modelManager: ModelManager;
+  private readonly nativeBridge?: NativeAudioBridge;
+  private readonly allowOfflineFallback: boolean;
+  private readonly defaultSpeakerId: number;
+  private readonly defaultEmotionId: number;
+
+  constructor(
+    options: LocalProviderOptions & {
+      readonly speakerId?: number;
+      readonly emotionId?: number;
+    } = {},
+  ) {
+    this.modelManager =
+      options.modelManager ?? new ModelManager({ modelsDir: resolveModelsDir(options.modelsDir) });
+    this.nativeBridge = options.nativeBridge;
+    this.allowOfflineFallback = options.allowOfflineFallback ?? true;
+    this.defaultSpeakerId = options.speakerId ?? 0;
+    this.defaultEmotionId = options.emotionId ?? 0;
+  }
+
+  public async synthesize(request: SynthesizeRequest): Promise<SynthesizeResult> {
+    const trimmed = request.text.trim();
+    if (trimmed.length === 0) {
+      throw new Error("LocalIndicRasaTtsProvider.synthesize requires non-empty text.");
+    }
+
+    const parsedVoiceNum = request.voice !== undefined ? Number(request.voice) : Number.NaN;
+    const paramSid = Number(request.params?.sid ?? request.params?.speaker);
+    const speakerId = Number.isFinite(paramSid)
+      ? Math.max(0, Math.round(paramSid))
+      : Number.isFinite(parsedVoiceNum)
+        ? Math.max(0, Math.round(parsedVoiceNum))
+        : this.defaultSpeakerId;
+    const paramEmotion = Number(request.params?.emotion ?? request.params?.emotionId);
+    const emotionId = Number.isFinite(paramEmotion)
+      ? Math.max(0, Math.round(paramEmotion))
+      : this.defaultEmotionId;
+    const speed = clampNumber(
+      Number(request.params?.speed ?? request.speed ?? 1.0) || 1.0,
+      0.5,
+      2.0,
+    );
+
+    if (this.nativeBridge?.synthesizeIndicTts) {
+      const nativeOut = await this.nativeBridge.synthesizeIndicTts({
+        text: trimmed,
+        speakerId,
+        emotionId,
+        speed,
+        outputPath: request.outputPath,
+        modelsDir: this.modelManager.modelsDir,
+      });
+      if (request.outputPath) {
+        await writeFile(request.outputPath, nativeOut.wavBytes);
+      }
+      return {
+        providerId: this.id,
+        locale: request.locale,
+        voice: String(speakerId),
+        audio: {
+          ...nativeOut,
+          audioPath: request.outputPath,
+        },
+        wordTimings: nativeOut.wordTimings,
+        backend: "native-onnx",
+      };
+    }
+
+    const report = await this.modelManager.verifyModels(["indic-rasa-13"]);
+    if (!report.valid && !this.allowOfflineFallback) {
+      throw new Error(
+        `Indic Rasa-13 weights not verified in ${this.modelManager.modelsDir}. Run "astrake-recorder models pull indic-rasa-13" first.`,
+      );
+    }
+
+    const { wavBytes, durationMs, wordTimings, sampleRateHz, channels } =
+      synthesizeOfflineFallbackWav(trimmed, speed);
+
+    if (request.outputPath) {
+      await writeFile(request.outputPath, wavBytes);
+    }
+
+    return {
+      providerId: this.id,
+      locale: request.locale,
+      voice: String(speakerId),
+      audio: {
+        wavBytes,
+        sampleRateHz,
+        channels,
+        durationMs,
+        audioPath: request.outputPath,
+      },
+      wordTimings,
+      backend: "offline-fallback",
+      fallbackReason: report.valid
+        ? "Native ONNX Indic bridge not attached; used deterministic offline WAV synthesizer."
+        : `Indic Rasa-13 weights not cached in ${this.modelManager.modelsDir}; used deterministic offline WAV synthesizer.`,
     };
   }
 }

@@ -17,6 +17,7 @@ import type {
   RenderSceneOptions,
   SynthesizeAmbientBedOptions,
   SynthesizeAudioTrackResult,
+  SynthesizeIndicSpeechOptions,
   SynthesizeSfxTrackOptions,
   SynthesizeSpeechOptions,
   SynthesizeSpeechResult,
@@ -76,6 +77,7 @@ export async function renderScene(options: RenderSceneOptions): Promise<RenderRe
     springMass: options.spring?.mass,
     maxZoom: options.spring?.maxZoom,
     enableCameraZoom: options.enableCameraZoom,
+    idleHoldMotion: options.idleHoldMotion,
     captionLocale: options.captionLocale,
     ffmpegPath: options.ffmpegPath,
     preferredEncoder: options.preferredEncoder,
@@ -97,6 +99,7 @@ export async function renderMultiAspect(
     springMass: options.spring?.mass,
     maxZoom: options.spring?.maxZoom,
     enableCameraZoom: options.enableCameraZoom,
+    idleHoldMotion: options.idleHoldMotion,
     captionLocale: options.captionLocale,
     ffmpegPath: options.ffmpegPath,
     preferredEncoder: options.preferredEncoder,
@@ -109,6 +112,12 @@ export async function synthesizeSpeech(
   options: SynthesizeSpeechOptions,
 ): Promise<SynthesizeSpeechResult> {
   return loadNativeAddon().synthesizeSpeech(options);
+}
+
+export async function synthesizeIndicSpeech(
+  options: SynthesizeIndicSpeechOptions,
+): Promise<SynthesizeSpeechResult> {
+  return loadNativeAddon().synthesizeIndicSpeech(options);
 }
 
 export async function alignCaptions(options: AlignCaptionsOptions): Promise<AlignCaptionsResult> {
@@ -215,6 +224,31 @@ export function createNativeAiBridge() {
         modelsDir: req.modelsDir,
         pronunciationOverrides: req.pronunciationOverrides,
         allowFallback: true,
+      });
+      return {
+        wavBytes: res.wavBytes,
+        sampleRateHz: res.sampleRateHz,
+        channels: res.channels,
+        durationMs: res.durationMs,
+        wordTimings: res.wordTimings,
+      };
+    },
+    async synthesizeIndicTts(req: {
+      text: string;
+      speakerId?: number;
+      emotionId?: number;
+      speed?: number;
+      outputPath?: string;
+      modelsDir: string;
+    }) {
+      const res = await synthesizeIndicSpeech({
+        text: req.text,
+        speakerId: req.speakerId,
+        emotionId: req.emotionId,
+        speed: req.speed,
+        outputPath: req.outputPath,
+        modelsDir: req.modelsDir,
+        allowFallback: false,
       });
       return {
         wavBytes: res.wavBytes,

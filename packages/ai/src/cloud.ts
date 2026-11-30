@@ -1,6 +1,16 @@
+import { execFile } from "node:child_process";
+import { createHash, randomUUID } from "node:crypto";
 import { writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
 import type { FSceneWordTiming } from "@astrake/recorder-shared";
-import { LocalKokoroTtsProvider, type LocalProviderOptions } from "./registry.js";
+import WebSocket from "ws";
+import {
+  LocalIndicRasaTtsProvider,
+  LocalKokoroTtsProvider,
+  type LocalProviderOptions,
+} from "./registry.js";
 import type {
   MusicGenerateRequest,
   MusicGenerateResult,
@@ -9,6 +19,11 @@ import type {
   SynthesizeResult,
   TtsProvider,
 } from "./types.js";
+
+const execFileAsync = promisify(execFile);
+
+export const EDGE_TRUSTED_CLIENT_TOKEN = "6A5AA1D4EAFF4E9FB37E23D68491D6F4";
+export const EDGE_SEC_MS_GEC_VERSION = "2-155.0.4283.45";
 
 export type FetchLike = typeof fetch;
 
@@ -76,7 +91,7 @@ function inspectWavHeader(wavBytes: Uint8Array): {
   return { sampleRateHz, channels, durationMs };
 }
 
-function estimateWordTimings(text: string, totalDurationMs: number): FSceneWordTiming[] {
+export function estimateWordTimings(text: string, totalDurationMs: number): FSceneWordTiming[] {
   const tokens = text
     .trim()
     .split(/\s+/)
@@ -483,16 +498,431 @@ export class OpenAiTtsProvider implements TtsProvider {
   }
 }
 
+function escapeXmlText(raw: string): string {
+  return raw
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&apos;");
+}
+
+function resolveAiFfmpegPath(explicit?: string): string {
+  if (explicit) return explicit;
+  if (process.env.FFMPEG_PATH) return process.env.FFMPEG_PATH;
+  return "ffmpeg";
+}
+
+async function defaultDecodeAudioToWav(
+  audioBytes: Uint8Array,
+  ext: string,
+  ffmpegPath?: string,
+): Promise<Uint8Array> {
+  const ffmpeg = resolveAiFfmpegPath(ffmpegPath);
+  const stamp = randomUUID();
+  const inPath = path.join(os.tmpdir(), `astrake-edge-in-${stamp}.${ext}`);
+  const outPath = path.join(os.tmpdir(), `astrake-edge-out-${stamp}.wav`);
+  const { readFile, rm, writeFile: writeFs } = await import("node:fs/promises");
+  await writeFs(inPath, audioBytes);
+  try {
+    await execFileAsync(ffmpeg, [
+      "-v",
+      "error",
+      "-y",
+      "-i",
+      inPath,
+      "-ar",
+      "24000",
+      "-ac",
+      "1",
+      "-c:a",
+      "pcm_s16le",
+      outPath,
+    ]);
+    return new Uint8Array(await readFile(outPath));
+  } finally {
+    await rm(inPath, { force: true }).catch(() => {});
+    await rm(outPath, { force: true }).catch(() => {});
+  }
+}
+
+export function generateEdgeSecMsGecToken(
+  nowMs: number = Date.now(),
+  trustedClientToken: string = EDGE_TRUSTED_CLIENT_TOKEN,
+): string {
+  const winEpochSec = 11_644_473_600n;
+  const nowSec = BigInt(Math.floor(nowMs / 1000)) + winEpochSec;
+  const roundedSec = nowSec - (nowSec % 300n);
+  const ticks100ns = roundedSec * 10_000_000n;
+  const strToHash = `${ticks100ns.toString()}${trustedClientToken}`;
+  return createHash("sha256").update(strToHash, "ascii").digest("hex").toUpperCase();
+}
+
+export interface EdgeWebSocketLike {
+  on(event: string, listener: (...args: unknown[]) => void): void;
+  send(data: string | Uint8Array): void;
+  close(): void;
+}
+
+export interface EdgeTtsOptions {
+  readonly defaultVoice?: string;
+  readonly defaultRate?: string;
+  readonly defaultPitch?: string;
+  readonly trustedClientToken?: string;
+  readonly secMsGecVersion?: string;
+  readonly ffmpegPath?: string;
+  readonly timeoutMs?: number;
+  readonly wsFactory?: (url: string, headers: Record<string, string>) => EdgeWebSocketLike;
+  readonly decodeAudioToWav?: (mp3Bytes: Uint8Array) => Promise<Uint8Array>;
+}
+
+function voiceLocaleFromEdgeName(voiceName: string, fallbackLocale: string): string {
+  const m = voiceName.match(/^([a-z]{2,3}-[A-Z]{2})-/);
+  return m?.[1] ?? (fallbackLocale || "en-IN");
+}
+
+function buildEdgeHttpTimestamp(): string {
+  return `${new Date().toUTCString().replace("GMT", "GMT+0000 (Coordinated Universal Time)")}`;
+}
+
+function parseEdgeBinaryAudio(frame: Buffer): Uint8Array | null {
+  if (frame.byteLength < 2) return null;
+  const headerLen = frame.readUInt16BE(0);
+  const headerStart = 2;
+  const bodyStart = headerStart + headerLen;
+  if (bodyStart > frame.byteLength) return null;
+  const header = frame.subarray(headerStart, bodyStart).toString("utf8");
+  if (!header.includes("Path:audio")) return null;
+  return new Uint8Array(frame.subarray(bodyStart));
+}
+
+function parseEdgeTextMessage(raw: string): {
+  isTurnEnd: boolean;
+  wordBoundaries: FSceneWordTiming[];
+} {
+  const sepIdx = raw.indexOf("\r\n\r\n");
+  const header = sepIdx === -1 ? raw : raw.slice(0, sepIdx);
+  const body = sepIdx === -1 ? "" : raw.slice(sepIdx + 4);
+  if (header.includes("Path:turn.end")) {
+    return { isTurnEnd: true, wordBoundaries: [] };
+  }
+  const wordBoundaries: FSceneWordTiming[] = [];
+  if (header.includes("Path:audio.metadata") && body.trim().length > 0) {
+    try {
+      const parsed = JSON.parse(body) as {
+        Metadata?: Array<{
+          Type?: string;
+          Data?: {
+            Offset?: number;
+            Duration?: number;
+            text?: { Text?: string };
+          };
+        }>;
+      };
+      for (const item of parsed.Metadata ?? []) {
+        if (item.Type !== "WordBoundary") continue;
+        const word = item.Data?.text?.Text?.trim();
+        const offsetTicks = Number(item.Data?.Offset ?? 0);
+        const durTicks = Number(item.Data?.Duration ?? 0);
+        if (!word) continue;
+        const startMs = Math.round((offsetTicks / 10_000) * 100) / 100;
+        const endMs = Math.round(((offsetTicks + durTicks) / 10_000) * 100) / 100;
+        wordBoundaries.push({ word, startMs, endMs, confidence: 0.96 });
+      }
+    } catch {
+      // Ignore malformed metadata frames
+    }
+  }
+  return { isTurnEnd: false, wordBoundaries };
+}
+
+/**
+ * Free online, best-effort Microsoft Edge Read Aloud Neural TTS provider supporting Indian
+ * (`en-IN`, `bn-IN`, `hi-IN`, `ta-IN`, `te-IN`, etc.) and global locales across Win/Linux/macOS.
+ * Requires internet access; relies on Microsoft's public Read Aloud WebSocket endpoint.
+ */
+export class EdgeTtsProvider implements TtsProvider {
+  public readonly id = "edge-tts";
+  public readonly name = "Microsoft Edge Read Aloud Neural TTS (Free Online, Best-Effort)";
+  public readonly isLocal = false;
+  public readonly supportedLocales = CLOUD_TTS_SUPPORTED_LOCALES;
+
+  private readonly defaultVoice: string;
+  private readonly defaultRate: string;
+  private readonly defaultPitch: string;
+  private readonly trustedClientToken: string;
+  private readonly secMsGecVersion: string;
+  private readonly ffmpegPath?: string;
+  private readonly timeoutMs: number;
+  private readonly wsFactory?: EdgeTtsOptions["wsFactory"];
+  private readonly decodeAudioToWav?: EdgeTtsOptions["decodeAudioToWav"];
+
+  constructor(options: EdgeTtsOptions = {}) {
+    this.defaultVoice = options.defaultVoice ?? "en-IN-PrabhatNeural";
+    this.defaultRate = options.defaultRate ?? "+0%";
+    this.defaultPitch = options.defaultPitch ?? "+0Hz";
+    this.trustedClientToken = options.trustedClientToken ?? EDGE_TRUSTED_CLIENT_TOKEN;
+    this.secMsGecVersion = options.secMsGecVersion ?? EDGE_SEC_MS_GEC_VERSION;
+    this.ffmpegPath = options.ffmpegPath;
+    this.timeoutMs = options.timeoutMs ?? 25_000;
+    this.wsFactory = options.wsFactory;
+    this.decodeAudioToWav = options.decodeAudioToWav;
+  }
+
+  public async synthesize(request: SynthesizeRequest): Promise<SynthesizeResult> {
+    const trimmed = request.text.trim();
+    if (!trimmed) {
+      throw new Error("EdgeTtsProvider.synthesize requires non-empty text.");
+    }
+
+    const voice = request.voice ?? this.defaultVoice;
+    const rate =
+      request.params?.rate ??
+      (request.speed && request.speed !== 1
+        ? `${request.speed >= 1 ? "+" : ""}${Math.round((request.speed - 1) * 100)}%`
+        : this.defaultRate);
+    const pitch = request.params?.pitch ?? this.defaultPitch;
+    const lang = voiceLocaleFromEdgeName(voice, request.locale);
+
+    const connectionId = randomUUID().replaceAll("-", "");
+    const gec = generateEdgeSecMsGecToken(Date.now(), this.trustedClientToken);
+    const wssUrl = `wss://speech.platform.bing.com/consumer/speech/synthesize/readaloud/edge/v1?TrustedClientToken=${encodeURIComponent(this.trustedClientToken)}&Sec-MS-GEC=${gec}&Sec-MS-GEC-Version=${encodeURIComponent(this.secMsGecVersion)}&ConnectionId=${connectionId}`;
+    const headers: Record<string, string> = {
+      Pragma: "no-cache",
+      "Cache-Control": "no-cache",
+      Origin: "chrome-extension://jdiccldimpdaibmpdkjnbmckianbfold",
+      "Accept-Encoding": "gzip, deflate, br",
+      "Accept-Language": "en-US,en;q=0.9",
+      "User-Agent":
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36 Edg/134.0.0.0",
+    };
+
+    const mp3Chunks: Uint8Array[] = [];
+    const wordBoundaries: FSceneWordTiming[] = [];
+
+    await new Promise<void>((resolveWs, rejectWs) => {
+      const ws: EdgeWebSocketLike = this.wsFactory
+        ? this.wsFactory(wssUrl, headers)
+        : (new WebSocket(wssUrl, { headers }) as unknown as EdgeWebSocketLike);
+
+      let settled = false;
+      const timer = setTimeout(() => {
+        if (settled) return;
+        settled = true;
+        try {
+          ws.close();
+        } catch {
+          // Ignore close errors
+        }
+        rejectWs(new Error(`Edge TTS WebSocket timed out after ${this.timeoutMs}ms`));
+      }, this.timeoutMs);
+
+      const finish = (err?: Error) => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        try {
+          ws.close();
+        } catch {
+          // Ignore close errors
+        }
+        if (err) rejectWs(err);
+        else resolveWs();
+      };
+
+      ws.on("error", (err: unknown) => {
+        finish(
+          new Error(
+            `Edge TTS WebSocket error (online best-effort endpoint): ${err instanceof Error ? err.message : String(err)}`,
+          ),
+        );
+      });
+
+      ws.on("open", () => {
+        const ts = buildEdgeHttpTimestamp();
+        const configPayload = JSON.stringify({
+          context: {
+            synthesis: {
+              audio: {
+                metadataoptions: {
+                  sentenceBoundaryEnabled: "false",
+                  wordBoundaryEnabled: "true",
+                },
+                outputFormat: "audio-24khz-96kbitrate-mono-mp3",
+              },
+            },
+          },
+        });
+        const configMsg = `X-Timestamp:${ts}\r\nContent-Type:application/json; charset=utf-8\r\nPath:speech.config\r\n\r\n${configPayload}`;
+        ws.send(configMsg);
+
+        const reqId = randomUUID().replaceAll("-", "");
+        const ssml = `<speak version='1.0' xmlns='http://www.w3.org/2001/10/synthesis' xml:lang='${escapeXmlText(lang)}'><voice name='${escapeXmlText(voice)}'><prosody pitch='${escapeXmlText(pitch)}' rate='${escapeXmlText(rate)}'>${escapeXmlText(trimmed)}</prosody></voice></speak>`;
+        const ssmlMsg = `X-RequestId:${reqId}\r\nContent-Type:application/ssml+xml\r\nX-Timestamp:${ts}Z\r\nPath:ssml\r\n\r\n${ssml}`;
+        ws.send(ssmlMsg);
+      });
+
+      ws.on("message", (data: unknown, isBinary?: unknown) => {
+        const binaryFlag = typeof isBinary === "boolean" ? isBinary : Buffer.isBuffer(data);
+        if (binaryFlag && Buffer.isBuffer(data)) {
+          const audioPart = parseEdgeBinaryAudio(data);
+          if (audioPart && audioPart.byteLength > 0) {
+            mp3Chunks.push(audioPart);
+          }
+          return;
+        }
+        const textMsg = Buffer.isBuffer(data) ? data.toString("utf8") : String(data ?? "");
+        const parsed = parseEdgeTextMessage(textMsg);
+        if (parsed.wordBoundaries.length > 0) {
+          wordBoundaries.push(...parsed.wordBoundaries);
+        }
+        if (parsed.isTurnEnd) {
+          finish();
+        }
+      });
+
+      ws.on("close", () => {
+        if (!settled) {
+          if (mp3Chunks.length > 0) finish();
+          else finish(new Error("Edge TTS closed before audio stream completed."));
+        }
+      });
+    });
+
+    const totalLen = mp3Chunks.reduce((sum, c) => sum + c.byteLength, 0);
+    if (totalLen === 0) {
+      throw new Error(`Edge TTS returned empty audio for voice "${voice}".`);
+    }
+    const mp3Bytes = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const chunk of mp3Chunks) {
+      mp3Bytes.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+
+    const wavBytes = this.decodeAudioToWav
+      ? await this.decodeAudioToWav(mp3Bytes)
+      : await defaultDecodeAudioToWav(mp3Bytes, "mp3", this.ffmpegPath);
+    const info = inspectWavHeader(wavBytes);
+    const durationMs =
+      info.durationMs > 0
+        ? info.durationMs
+        : (wordBoundaries.at(-1)?.endMs ?? estimateWordTimings(trimmed, 0).at(-1)?.endMs ?? 500);
+
+    if (request.outputPath) {
+      await writeFile(request.outputPath, wavBytes);
+    }
+
+    return {
+      providerId: this.id,
+      locale: request.locale,
+      voice,
+      audio: {
+        wavBytes,
+        sampleRateHz: info.sampleRateHz,
+        channels: info.channels,
+        durationMs,
+        audioPath: request.outputPath,
+      },
+      wordTimings:
+        wordBoundaries.length > 0 ? wordBoundaries : estimateWordTimings(trimmed, durationMs),
+      backend: "cloud",
+    };
+  }
+}
+
+export type TtsProviderFactory = (ctx: {
+  readonly providerKey: string;
+  readonly voice?: string;
+  readonly params: Record<string, string>;
+  readonly options: ResolveTtsProviderOptions;
+}) => TtsProvider;
+
+const customTtsProviders = new Map<string, TtsProvider | TtsProviderFactory>();
+
+export function registerTtsProvider(
+  key: string,
+  providerOrFactory: TtsProvider | TtsProviderFactory,
+): void {
+  const norm = key.trim().toLowerCase();
+  if (!norm) {
+    throw new Error("registerTtsProvider requires a non-empty provider key.");
+  }
+  customTtsProviders.set(norm, providerOrFactory);
+}
+
+export function unregisterTtsProvider(key: string): boolean {
+  return customTtsProviders.delete(key.trim().toLowerCase());
+}
+
+export function listRegisteredTtsProviders(): string[] {
+  return [...customTtsProviders.keys()];
+}
+
+function safeDecodeParam(raw: string): string {
+  const trimmed = raw.trim();
+  if (!/%[0-9A-Fa-f]{2}/.test(trimmed)) {
+    return trimmed;
+  }
+  try {
+    return decodeURIComponent(trimmed);
+  } catch {
+    return trimmed;
+  }
+}
+
+export function parseTtsProviderSpec(spec: string): {
+  readonly head: string;
+  readonly voice?: string;
+  readonly params: Record<string, string>;
+} {
+  const trimmed = spec.trim();
+  const qIdx = trimmed.indexOf("?");
+  const core = qIdx === -1 ? trimmed : trimmed.slice(0, qIdx).trim();
+  const queryStr = qIdx === -1 ? "" : trimmed.slice(qIdx + 1).trim();
+
+  const params: Record<string, string> = {};
+  if (queryStr) {
+    for (const pair of queryStr.split("&")) {
+      if (!pair) continue;
+      const eqIdx = pair.indexOf("=");
+      if (eqIdx === -1) {
+        params[safeDecodeParam(pair)] = "true";
+      } else {
+        const k = safeDecodeParam(pair.slice(0, eqIdx));
+        const v = safeDecodeParam(pair.slice(eqIdx + 1));
+        if (k) params[k] = v;
+      }
+    }
+  }
+
+  const colonIdx = core.indexOf(":");
+  const head = (colonIdx === -1 ? core : core.slice(0, colonIdx)).trim().toLowerCase();
+  const voice = colonIdx === -1 ? undefined : core.slice(colonIdx + 1).trim() || undefined;
+  return { head, voice, params };
+}
+
 export interface ResolveTtsProviderOptions extends LocalProviderOptions {
   readonly fetchImpl?: FetchLike;
   readonly geminiApiKey?: string;
   readonly elevenLabsApiKey?: string;
   readonly openAiApiKey?: string;
+  readonly ffmpegPath?: string;
+  readonly ttsProviders?: Record<string, TtsProvider | TtsProviderFactory>;
 }
 
 export interface ResolvedTtsProvider {
-  readonly kind: "none" | "kokoro" | "gemini" | "elevenlabs" | "openai";
+  readonly kind:
+    | "none"
+    | "kokoro"
+    | "indic"
+    | "edge"
+    | "gemini"
+    | "elevenlabs"
+    | "openai"
+    | "custom";
   readonly voice?: string;
+  readonly params: Record<string, string>;
   readonly provider: TtsProvider | null;
 }
 
@@ -502,23 +932,71 @@ export function resolveTtsProvider(
 ): ResolvedTtsProvider {
   const trimmed = spec.trim();
   if (!trimmed || trimmed.toLowerCase() === "none" || trimmed.toLowerCase() === "off") {
-    return { kind: "none", provider: null };
+    return { kind: "none", params: {}, provider: null };
   }
-  const colonIdx = trimmed.indexOf(":");
-  const head = (colonIdx === -1 ? trimmed : trimmed.slice(0, colonIdx)).trim().toLowerCase();
-  const tail = colonIdx === -1 ? undefined : trimmed.slice(colonIdx + 1).trim() || undefined;
+  const { head, voice: tail, params } = parseTtsProviderSpec(trimmed);
+
+  // Check scoped options.ttsProviders first, then global registerTtsProvider() map
+  let customMatch: TtsProvider | TtsProviderFactory | undefined;
+  if (options.ttsProviders) {
+    for (const [k, v] of Object.entries(options.ttsProviders)) {
+      if (k.trim().toLowerCase() === head) {
+        customMatch = v;
+        break;
+      }
+    }
+  }
+  if (!customMatch) {
+    customMatch = customTtsProviders.get(head);
+  }
+  if (customMatch) {
+    const instance =
+      typeof customMatch === "function"
+        ? customMatch({ providerKey: head, voice: tail, params, options })
+        : customMatch;
+    return { kind: "custom", voice: tail, params, provider: instance };
+  }
 
   if (head === "kokoro" || head === "local") {
     return {
       kind: "kokoro",
       voice: tail ?? "af_heart",
+      params,
       provider: new LocalKokoroTtsProvider(options),
+    };
+  }
+  if (head === "indic" || head === "rasa") {
+    const sid = tail !== undefined && /^\d+$/.test(tail) ? Number(tail) : Number(params.sid ?? 0);
+    const eid = Number(params.emotion ?? params.emotionId ?? 0);
+    return {
+      kind: "indic",
+      voice: tail ?? String(Number.isFinite(sid) ? sid : 0),
+      params,
+      provider: new LocalIndicRasaTtsProvider({
+        ...options,
+        speakerId: Number.isFinite(sid) ? sid : 0,
+        emotionId: Number.isFinite(eid) ? eid : 0,
+      }),
+    };
+  }
+  if (head === "edge" || head === "edge-tts") {
+    return {
+      kind: "edge",
+      voice: tail ?? "en-IN-PrabhatNeural",
+      params,
+      provider: new EdgeTtsProvider({
+        defaultVoice: tail ?? "en-IN-PrabhatNeural",
+        defaultRate: params.rate,
+        defaultPitch: params.pitch,
+        ffmpegPath: options.ffmpegPath,
+      }),
     };
   }
   if (head === "gemini") {
     return {
       kind: "gemini",
       voice: tail ?? "Kore",
+      params,
       provider: new GeminiTtsProvider({
         apiKey: options.geminiApiKey,
         defaultVoice: tail ?? "Kore",
@@ -530,6 +1008,7 @@ export function resolveTtsProvider(
     return {
       kind: "elevenlabs",
       voice: tail,
+      params,
       provider: new ElevenLabsTtsProvider({
         apiKey: options.elevenLabsApiKey,
         defaultVoiceId: tail,
@@ -541,6 +1020,7 @@ export function resolveTtsProvider(
     return {
       kind: "openai",
       voice: tail ?? "alloy",
+      params,
       provider: new OpenAiTtsProvider({
         apiKey: options.openAiApiKey,
         defaultVoice: tail ?? "alloy",
@@ -550,6 +1030,6 @@ export function resolveTtsProvider(
   }
 
   throw new Error(
-    `Unsupported TTS provider spec "${spec}". Expected kokoro[:voice], gemini[:voice], elevenlabs[:voiceId], openai[:voice], or none.`,
+    `Unsupported TTS provider spec "${spec}". Expected kokoro[:voice], indic[:speakerId], edge[:voice], gemini[:voice], elevenlabs[:voiceId], openai[:voice], a registered custom provider, or none.`,
   );
 }

@@ -15,13 +15,16 @@ const MOTION_H = 45;
 const MOTION_UPPER_ROWS = 36; // Upper 80% visual area above caption zone
 const MOTION_DIFF_THRESHOLD = 0.25;
 const MOTION_MAX_FROZEN_INTERVALS = 8; // 8 * 0.5s = 4.0s
+const MOTION_DASHBOARD_SPEECH_FROZEN_INTERVALS = 12; // 12 * 0.5s = 6.0s during active speech
 const MOTION_MIN_ACTIVE_RATIO = 0.65;
+const MOTION_DASHBOARD_MIN_ACTIVE_RATIO = 0.35;
 const MOTION_MIN_RATIO_DURATION_SEC = 8.0;
 
 export interface RunStudioQaOptions {
   readonly projectDir: string;
   readonly videoPath?: string;
   readonly expectAudio?: boolean;
+  readonly qaProfile?: "cinematic" | "dashboard";
   readonly ffmpegPath?: string;
   readonly stageAuditErrors?: readonly string[];
 }
@@ -58,11 +61,26 @@ function parseFrameRate(raw: string | undefined): number {
   return Number.isFinite(n) ? n : 0;
 }
 
+export interface EvaluateMotionLivelinessOptions {
+  readonly profile?: "cinematic" | "dashboard";
+  readonly speechIntervals?: ReadonlyArray<{ readonly startMs: number; readonly endMs: number }>;
+}
+
+function isTimeDuringSpeech(
+  tMs: number,
+  intervals: ReadonlyArray<{ readonly startMs: number; readonly endMs: number }>,
+): boolean {
+  return intervals.some((iv) => tMs >= iv.startMs && tMs <= iv.endMs);
+}
+
 export function evaluateMotionLiveliness(
   diffs: readonly number[],
   durationSec: number,
+  options: EvaluateMotionLivelinessOptions = {},
 ): StudioQaCheck {
   const label = "Motion liveliness";
+  const profile = options.profile ?? "cinematic";
+  const speechIntervals = options.speechIntervals ?? [];
   if (diffs.length === 0) {
     return {
       id: "motion_liveliness",
@@ -73,30 +91,53 @@ export function evaluateMotionLiveliness(
   }
 
   let active = 0;
-  let maxFrozenRun = 0;
-  let curRun = 0;
+  let maxSpeechFrozenRun = 0;
+  let maxSilentFrozenRun = 0;
+  let curSpeechRun = 0;
+  let curSilentRun = 0;
   let sumDiff = 0;
-  for (const d of diffs) {
+  for (let i = 0; i < diffs.length; i++) {
+    const d = diffs[i] ?? 0;
     sumDiff += d;
     if (d >= MOTION_DIFF_THRESHOLD) {
       active++;
-      curRun = 0;
+      curSpeechRun = 0;
+      curSilentRun = 0;
     } else {
-      curRun++;
-      if (curRun > maxFrozenRun) maxFrozenRun = curRun;
+      const sampleMs = (i + 0.5) * (1000 / MOTION_FPS);
+      const speaking = profile === "dashboard" && isTimeDuringSpeech(sampleMs, speechIntervals);
+      if (speaking) {
+        curSpeechRun++;
+        curSilentRun = 0;
+        if (curSpeechRun > maxSpeechFrozenRun) maxSpeechFrozenRun = curSpeechRun;
+      } else {
+        curSilentRun++;
+        curSpeechRun = 0;
+        if (curSilentRun > maxSilentFrozenRun) maxSilentFrozenRun = curSilentRun;
+      }
     }
   }
   const activeRatio = active / diffs.length;
   const meanDiff = sumDiff / diffs.length;
+  const maxFrozenRun = Math.max(maxSpeechFrozenRun, maxSilentFrozenRun);
   const maxFrozenSec = maxFrozenRun / MOTION_FPS;
-  const noFrozenStretch = maxFrozenRun < MOTION_MAX_FROZEN_INTERVALS;
+  const noSilentFreeze = maxSilentFrozenRun < MOTION_MAX_FROZEN_INTERVALS;
+  const noSpeechFreeze =
+    profile === "dashboard"
+      ? maxSpeechFrozenRun <= MOTION_DASHBOARD_SPEECH_FROZEN_INTERVALS
+      : maxSpeechFrozenRun < MOTION_MAX_FROZEN_INTERVALS;
+  const noFrozenStretch = noSilentFreeze && noSpeechFreeze;
+  const minActive =
+    profile === "dashboard" ? MOTION_DASHBOARD_MIN_ACTIVE_RATIO : MOTION_MIN_ACTIVE_RATIO;
   const enforceRatio = durationSec >= MOTION_MIN_RATIO_DURATION_SEC;
-  const ratioOk = enforceRatio ? activeRatio >= MOTION_MIN_ACTIVE_RATIO : true;
+  const ratioOk = enforceRatio ? activeRatio >= minActive : true;
   const passed = noFrozenStretch && ratioOk;
 
+  const limitNote =
+    profile === "dashboard" ? "dashboard: <=6.0s speech / <4.0s silent" : "cinematic: <4.0s";
   const detail = enforceRatio
-    ? `active=${Math.round(activeRatio * 100)}% (${active}/${diffs.length}), max_frozen=${maxFrozenSec.toFixed(1)}s (<4.0s), mean_diff=${meanDiff.toFixed(2)}`
-    : `active=${Math.round(activeRatio * 100)}% (${active}/${diffs.length}, short <8.0s), max_frozen=${maxFrozenSec.toFixed(1)}s, mean_diff=${meanDiff.toFixed(2)}`;
+    ? `active=${Math.round(activeRatio * 100)}% (${active}/${diffs.length}, min ${Math.round(minActive * 100)}%), max_frozen=${maxFrozenSec.toFixed(1)}s (${limitNote}), mean_diff=${meanDiff.toFixed(2)}`
+    : `active=${Math.round(activeRatio * 100)}% (${active}/${diffs.length}, short <8.0s), max_frozen=${maxFrozenSec.toFixed(1)}s (${limitNote}), mean_diff=${meanDiff.toFixed(2)}`;
 
   return { id: "motion_liveliness", label, passed, detail };
 }
@@ -346,63 +387,39 @@ export async function runStudioQa(options: RunStudioQaOptions): Promise<StudioQa
       blackSpans.length === 0 ? "0 black spans detected" : `detected: ${blackSpans.join(", ")}`,
   });
 
-  // 9. Upper-canvas motion liveliness
-  const rawGray = await execRawGrayFrames(probe.ffmpegPath, videoPath);
-  const frameBytes = MOTION_W * MOTION_H;
-  const nFrames = Math.floor(rawGray.length / frameBytes);
-  const upperPixels = MOTION_W * MOTION_UPPER_ROWS;
-  const diffs: number[] = [];
-  for (let f = 1; f < nFrames; f++) {
-    const prevBase = (f - 1) * frameBytes;
-    const curBase = f * frameBytes;
-    let absSum = 0;
-    for (let p = 0; p < upperPixels; p++) {
-      const a = rawGray[prevBase + p] ?? 0;
-      const b = rawGray[curBase + p] ?? 0;
-      absSum += Math.abs(b - a);
-    }
-    diffs.push(absSum / upperPixels);
-  }
-  checks.push(evaluateMotionLiveliness(diffs, vDur));
-
-  // 10. Stage DOM / caption-zone / contrast audit
-  const auditErrors = [...(options.stageAuditErrors ?? [])];
-  const auditPath = path.join(projectDir, "work", "stage-audit.json");
-  if (auditErrors.length === 0 && fs.existsSync(auditPath)) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(auditPath, "utf8")) as { errors?: string[] };
-      if (Array.isArray(saved.errors)) {
-        auditErrors.push(...saved.errors);
-      }
-    } catch {
-      // Ignore corrupt cached audit
-    }
-  }
-  checks.push({
-    id: "stage_layout_contrast",
-    label: "Stage DOM layout & caption-zone hygiene",
-    passed: auditErrors.length === 0,
-    detail:
-      auditErrors.length === 0
-        ? "0 layout/console/caption-zone violations"
-        : `${auditErrors.length} violations: ${auditErrors.slice(0, 3).join("; ")}`,
-  });
-
-  // 11. Zero overlapping speech turns across all speakers
+  // Load audio-schedule.json early so motion_liveliness, narration_overlap, tail_hold_ratio,
+  // and action_sync_drift share verified timing telemetry.
   const schedulePath = path.join(projectDir, "work", "audio-schedule.json");
   let speechIntervals: Array<{
     id: string;
     speaker?: string;
+    anchorKind?: string;
+    actionId?: string;
+    desiredStartMs?: number;
+    driftMs?: number;
     startMs: number;
     endMs: number;
   }> = [];
+  let scheduleSpans: Array<{
+    id: string;
+    isCapture?: boolean;
+    startMs: number;
+    endMs: number;
+    rawDurationMs?: number;
+    tailHoldMs?: number;
+  }> = [];
+
   if (fs.existsSync(schedulePath)) {
     try {
       const sched = JSON.parse(fs.readFileSync(schedulePath, "utf8")) as {
-        intervals?: Array<{ id: string; speaker?: string; startMs: number; endMs: number }>;
+        intervals?: typeof speechIntervals;
+        spans?: typeof scheduleSpans;
       };
       if (Array.isArray(sched.intervals)) {
         speechIntervals = sched.intervals;
+      }
+      if (Array.isArray(sched.spans)) {
+        scheduleSpans = sched.spans;
       }
     } catch {
       // Fall back to master timeline check below
@@ -433,6 +450,50 @@ export async function runStudioQa(options: RunStudioQaOptions): Promise<StudioQa
     }
   }
 
+  // 9. Upper-canvas motion liveliness
+  const qaProfile = options.qaProfile ?? spec.qaProfile ?? "cinematic";
+  const rawGray = await execRawGrayFrames(probe.ffmpegPath, videoPath);
+  const frameBytes = MOTION_W * MOTION_H;
+  const nFrames = Math.floor(rawGray.length / frameBytes);
+  const upperPixels = MOTION_W * MOTION_UPPER_ROWS;
+  const diffs: number[] = [];
+  for (let f = 1; f < nFrames; f++) {
+    const prevBase = (f - 1) * frameBytes;
+    const curBase = f * frameBytes;
+    let absSum = 0;
+    for (let p = 0; p < upperPixels; p++) {
+      const a = rawGray[prevBase + p] ?? 0;
+      const b = rawGray[curBase + p] ?? 0;
+      absSum += Math.abs(b - a);
+    }
+    diffs.push(absSum / upperPixels);
+  }
+  checks.push(evaluateMotionLiveliness(diffs, vDur, { profile: qaProfile, speechIntervals }));
+
+  // 10. Stage DOM / caption-zone / contrast audit
+  const auditErrors = [...(options.stageAuditErrors ?? [])];
+  const auditPath = path.join(projectDir, "work", "stage-audit.json");
+  if (auditErrors.length === 0 && fs.existsSync(auditPath)) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(auditPath, "utf8")) as { errors?: string[] };
+      if (Array.isArray(saved.errors)) {
+        auditErrors.push(...saved.errors);
+      }
+    } catch {
+      // Ignore corrupt cached audit
+    }
+  }
+  checks.push({
+    id: "stage_layout_contrast",
+    label: "Stage DOM layout & caption-zone hygiene",
+    passed: auditErrors.length === 0,
+    detail:
+      auditErrors.length === 0
+        ? "0 layout/console/caption-zone violations"
+        : `${auditErrors.length} violations: ${auditErrors.slice(0, 3).join("; ")}`,
+  });
+
+  // 11. Zero overlapping speech turns across all speakers
   const sortedIntervals = [...speechIntervals].sort((a, b) => a.startMs - b.startMs);
   const overlaps: string[] = [];
   for (let i = 1; i < sortedIntervals.length; i++) {
@@ -453,6 +514,65 @@ export async function runStudioQa(options: RunStudioQaOptions): Promise<StudioQa
         ? `0 overlaps across ${sortedIntervals.length} speech turns`
         : `${overlaps.length} overlaps: ${overlaps.slice(0, 3).join("; ")}`,
   });
+
+  // 12. Tail-hold ratio on capture beats (fail if any beat > 5.0s or large total tail-hold > 15%)
+  const captureSpans = scheduleSpans.filter((s) => s.isCapture);
+  if (captureSpans.length === 0) {
+    checks.push({
+      id: "tail_hold_ratio",
+      label: "Capture tail-hold ratio",
+      passed: true,
+      detail: "N/A (no capture beats)",
+    });
+  } else {
+    const totalMs = Math.max(
+      1,
+      scheduleSpans.reduce((acc, s) => Math.max(acc, s.endMs), vDur * 1000),
+    );
+    let maxHoldMs = 0;
+    let totalHoldMs = 0;
+    for (const cs of captureSpans) {
+      const h = cs.tailHoldMs ?? 0;
+      totalHoldMs += h;
+      if (h > maxHoldMs) maxHoldMs = h;
+    }
+    const ratio = totalHoldMs / totalMs;
+    const ok = maxHoldMs <= 5000 && !(totalHoldMs > 5000 && ratio > 0.15);
+    checks.push({
+      id: "tail_hold_ratio",
+      label: "Capture tail-hold ratio",
+      passed: ok,
+      detail: `max_tail=${(maxHoldMs / 1000).toFixed(2)}s (<=5.00s), total_tail=${(totalHoldMs / 1000).toFixed(2)}s (${(ratio * 100).toFixed(1)}%)`,
+    });
+  }
+
+  // 13. Action sync drift on @action turns (<= 1.5s)
+  const actionTurns = speechIntervals.filter((iv) => iv.anchorKind === "action");
+  if (actionTurns.length === 0) {
+    checks.push({
+      id: "action_sync_drift",
+      label: "Action narration sync drift",
+      passed: true,
+      detail: "N/A (no @action turns)",
+    });
+  } else {
+    let maxDriftMs = 0;
+    for (const at of actionTurns) {
+      const d =
+        typeof at.driftMs === "number"
+          ? at.driftMs
+          : typeof at.desiredStartMs === "number"
+            ? Math.abs(at.startMs - at.desiredStartMs)
+            : 0;
+      if (d > maxDriftMs) maxDriftMs = d;
+    }
+    checks.push({
+      id: "action_sync_drift",
+      label: "Action narration sync drift",
+      passed: maxDriftMs <= 1500,
+      detail: `max_drift=${(maxDriftMs / 1000).toFixed(2)}s across ${actionTurns.length} @action turn(s) (<=1.50s)`,
+    });
+  }
 
   // Export visual inspection sheets
   const qaDir = path.join(projectDir, "work", "qa");

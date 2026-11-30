@@ -17,7 +17,7 @@ use crate::brand_kit::{
     BrandKit, CaptionPosition, CaptionRenderStyle, CornerPosition, DeviceBezelKind,
     KeyboardHudPosition, LowerThirdPosition, SlateConfig, SlateTransition,
 };
-use crate::camera::{CameraTimeline, SpringConfig};
+use crate::camera::{CameraTimeline, IdleHoldMotion, SpringConfig};
 use crate::cursor::{render_cursor_and_ripples, ContentRect, CursorTimeline};
 use crate::error::CoreError;
 use crate::fscene::{
@@ -85,7 +85,16 @@ pub struct RenderSceneConfig {
     #[serde(default = "default_true")]
     pub enable_camera_zoom: bool,
     #[serde(default)]
+    pub idle_hold_motion: Option<IdleHoldMotion>,
+    #[serde(default)]
     pub caption_locale: Option<String>,
+}
+
+impl RenderSceneConfig {
+    pub fn effective_idle_hold_motion(&self) -> IdleHoldMotion {
+        self.idle_hold_motion
+            .unwrap_or_else(|| IdleHoldMotion::default_for_zoom(self.enable_camera_zoom))
+    }
 }
 
 fn default_fps() -> f64 {
@@ -104,6 +113,7 @@ impl Default for RenderSceneConfig {
             brand_kit: BrandKit::default(),
             spring: SpringConfig::default(),
             enable_camera_zoom: true,
+            idle_hold_motion: None,
             caption_locale: None,
         }
     }
@@ -197,6 +207,7 @@ impl StudioCompositor {
             &bundle.timeline.pointer_samples,
             config.spring,
             config.enable_camera_zoom,
+            config.effective_idle_hold_motion(),
         );
         let cursor = CursorTimeline::build(
             duration_ms,
@@ -609,6 +620,7 @@ where
                 &shared_bundle.timeline.pointer_samples,
                 cfg.spring,
                 cfg.enable_camera_zoom,
+                cfg.effective_idle_hold_motion(),
             ),
             cursor: CursorTimeline::build(
                 duration_ms,

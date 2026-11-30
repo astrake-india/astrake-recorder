@@ -46,6 +46,7 @@ export interface SynthesizeRequest {
   readonly speed?: number;
   readonly outputPath?: string;
   readonly pronunciationOverrides?: Record<string, string>;
+  readonly params?: Record<string, string>;
 }
 
 export interface SynthesizeResult {
@@ -143,6 +144,20 @@ export interface MusicProvider {
 
 export interface NativeAudioBridge {
   synthesizeTts?(request: SynthesizeRequest & { modelsDir: string }): Promise<{
+    wavBytes: Uint8Array;
+    sampleRateHz: number;
+    channels: number;
+    durationMs: number;
+    wordTimings: FSceneWordTiming[];
+  }>;
+  synthesizeIndicTts?(request: {
+    text: string;
+    speakerId?: number;
+    emotionId?: number;
+    speed?: number;
+    outputPath?: string;
+    modelsDir: string;
+  }): Promise<{
     wavBytes: Uint8Array;
     sampleRateHz: number;
     channels: number;

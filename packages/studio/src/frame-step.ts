@@ -677,3 +677,40 @@ export async function captureStagePreviewFrames(options: {
     }
   });
 }
+
+export async function captureHtmlScreenshot(options: {
+  readonly html: string;
+  readonly width: number;
+  readonly height: number;
+  readonly outPath: string;
+}): Promise<void> {
+  fs.mkdirSync(path.dirname(options.outPath), { recursive: true });
+  if (shouldDelegatePlaywrightToNode()) {
+    await runPlaywrightJobsInNode([
+      {
+        html: options.html,
+        width: options.width,
+        height: options.height,
+        format: "png",
+        steps: [{ tSec: 0, outPath: options.outPath }],
+      },
+    ]);
+    return;
+  }
+  const browser = await chromium.launch(resolveStudioChromiumLaunchOptions());
+  try {
+    const context = await browser.newContext({
+      viewport: { width: options.width, height: options.height },
+      deviceScaleFactor: 1,
+    });
+    try {
+      const page = await context.newPage();
+      await page.setContent(options.html, { waitUntil: "load" });
+      await page.screenshot({ path: options.outPath, type: "png" });
+    } finally {
+      await context.close().catch(() => {});
+    }
+  } finally {
+    await browser.close().catch(() => {});
+  }
+}

@@ -129,9 +129,19 @@ export function buildZoomChains(
     if (!zoomableActions.includes(event.type)) continue;
     if (!event.rect) continue;
     if (event.metadata?.zoom === false) continue;
-    if (requireZoomFlag && event.metadata?.zoom !== true) continue;
+    if (typeof event.metadata?.zoom === "number" && event.metadata.zoom <= 1) continue;
+    if (
+      requireZoomFlag &&
+      event.metadata?.zoom !== true &&
+      !(typeof event.metadata?.zoom === "number" && event.metadata.zoom > 1)
+    )
+      continue;
 
-    const crop = computeCropForBbox(event.rect, zoomLevel, vw, vh);
+    const targetZoom =
+      typeof event.metadata?.zoom === "number" && event.metadata.zoom > 1
+        ? event.metadata.zoom
+        : zoomLevel;
+    const crop = computeCropForBbox(event.rect, targetZoom, vw, vh);
     const timeSec = event.timestampMs / 1000;
     const actualActionDurSec =
       event.endTimestampMs != null && event.endTimestampMs >= event.timestampMs

@@ -175,7 +175,7 @@ describe("@astrake/recorder-cli", () => {
         "--json",
       ]);
       const listed = JSON.parse(modelsRes.stdout);
-      assert.equal(listed.packs.length, 3);
+      assert.equal(listed.packs.length, 4);
 
       const studioDir = path.join(tmpRoot, "studio-proj");
       const initRes = await execFileAsync(process.execPath, [
@@ -210,6 +210,18 @@ describe("@astrake/recorder-cli", () => {
       assert.equal(mediaParsed.width, 320);
       assert.equal(mediaParsed.height, 180);
       assert.ok(fs.existsSync(outMedia));
+
+      const pubRes = await execFileAsync(process.execPath, [
+        CLI_BIN,
+        "studio",
+        "publish-pack",
+        studioDir,
+        "--no-thumbnail",
+        "--json",
+      ]);
+      const pubParsed = JSON.parse(pubRes.stdout);
+      assert.ok(fs.existsSync(pubParsed.chaptersPath));
+      assert.match(pubParsed.chaptersText, /^0:00 /);
     } finally {
       fs.rmSync(tmpRoot, { recursive: true, force: true });
     }

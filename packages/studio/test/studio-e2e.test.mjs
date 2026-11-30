@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import {
   STUDIO_VERSION,
   ackReviewFeedback,
+  generatePublishPack,
   pollReviewFeedback,
   previewStudioProject,
   renderStudioProject,
@@ -77,6 +78,7 @@ Sound effects: on
       const rendered = await renderStudioProject({
         projectDir: tmp,
         draft: true,
+        thumbnail: true,
         emitFormats: ["sop", "interactive", "scorm"],
       });
       assert.equal(fs.existsSync(rendered.videoPath), true);
@@ -88,13 +90,19 @@ Sound effects: on
         rendered.artifacts?.interactiveDir && fs.existsSync(rendered.artifacts.interactiveDir),
       );
       assert.ok(rendered.artifacts?.scormZip && fs.existsSync(rendered.artifacts.scormZip));
+      assert.ok(rendered.artifacts?.chaptersPath && fs.existsSync(rendered.artifacts.chaptersPath));
+      assert.ok(
+        rendered.artifacts?.thumbnailPath && fs.existsSync(rendered.artifacts.thumbnailPath),
+      );
+      const thumbSize = fs.statSync(rendered.artifacts.thumbnailPath).size;
+      assert.ok(thumbSize > 1024 && thumbSize < 2_000_000, `unexpected thumb size ${thumbSize}`);
 
       const qa = await runStudioQa({
         projectDir: tmp,
         videoPath: rendered.videoPath,
       });
       assert.equal(qa.passed, true, `QA failures: ${JSON.stringify(qa.checks, null, 2)}`);
-      assert.equal(qa.checks.length, 11);
+      assert.equal(qa.checks.length, 13);
       assert.ok(qa.contactSheetPath && fs.existsSync(qa.contactSheetPath));
       assert.ok(qa.openingSheetPath && fs.existsSync(qa.openingSheetPath));
       assert.equal(fs.existsSync(qa.reportMarkdownPath), true);
@@ -290,11 +298,83 @@ Sound effects: on
       );
 
       const qa = await runStudioQa({ projectDir: tmp, videoPath: rendered.videoPath });
-      assert.equal(qa.passed, true, `11-check QA failures: ${JSON.stringify(qa.checks, null, 2)}`);
-      assert.equal(qa.checks.length, 11);
+      assert.equal(qa.passed, true, `13-check QA failures: ${JSON.stringify(qa.checks, null, 2)}`);
+      assert.equal(qa.checks.length, 13);
       assert.equal(qa.checks.find((c) => c.id === "narration_overlap")?.passed, true);
       assert.equal(qa.checks.find((c) => c.id === "true_peak")?.passed, true);
       assert.equal(qa.checks.find((c) => c.id === "motion_liveliness")?.passed, true);
+      assert.equal(qa.checks.find((c) => c.id === "tail_hold_ratio")?.passed, true);
+      assert.equal(qa.checks.find((c) => c.id === "action_sync_drift")?.passed, true);
+
+      // Verify audio-first choreography (durationFromTurn + dual-script || spoken:) yields zero/tiny tail hold
+      const pack = await generatePublishPack({
+        projectDir: tmp,
+        videoPath: rendered.videoPath,
+        thumbnail: false,
+      });
+      assert.match(pack.chaptersText, /^0:00 /);
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  });
+
+  it("plans audio-first capture choreography via durationFromTurn + dual-script || spoken: with 0.00s tail hold", async () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "astrake-studio-audio-first-"));
+    const html = `<!doctype html>
+<html>
+  <body style="margin:0;padding:32px;background:#0f172a;color:#f8fafc;font-family:sans-serif;height:2000px;">
+    <h1>Dashboard Console</h1>
+    <button id="step-btn" type="button" onclick="this.textContent='Approved'">Approve Entry</button>
+  </body>
+</html>`;
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const port = srv.address().port;
+
+    try {
+      scaffoldStudioProject(tmp, { mode: "demo", aspect: "16:9", brand: "studio-dark" });
+      fs.writeFileSync(
+        path.join(tmp, "actions.json"),
+        JSON.stringify([
+          { id: "step-btn", type: "click", selector: "#step-btn", zoom: false, pauseAfter: 100 },
+          { type: "wait", durationFromTurn: "s01-t1", turnOffsetMs: 250 },
+        ]),
+        "utf8",
+      );
+      const md = `# script.md: audio-first
+Mode: demo
+Aspect: 16:9
+Locale: en-US
+Voice: kokoro:af_heart
+Camera zoom: false
+Idle motion: none
+Pacing: exact
+QA profile: dashboard
+
+## Narration
+- s01@0.1s [narrator]: Approved now. || spoken: Gate pass approved now.
+
+## Scenes
+| id | start | end | visual | note |
+|---|---|---|---|---|
+| s01 | auto | auto(2.0s) | capture: url=http://127.0.0.1:${port}/ ; actions=actions.json ; zoom=false ; pacing=exact | Live dashboard |
+`;
+      fs.writeFileSync(path.join(tmp, "script.md"), md, "utf8");
+      const res = await renderStudioProject({ projectDir: tmp, draft: true });
+      assert.equal(fs.existsSync(res.videoPath), true);
+
+      const sched = JSON.parse(
+        fs.readFileSync(path.join(tmp, "work", "audio-schedule.json"), "utf8"),
+      );
+      assert.equal(sched.spans[0]?.tailHoldMs, 0);
+      const masterTimeline = JSON.parse(
+        fs.readFileSync(path.join(tmp, "work", "master.fscene", "timeline.json"), "utf8"),
+      );
+      assert.equal(masterTimeline.narrationCues[0]?.text, "Approved now.");
     } finally {
       await new Promise((resolve) => srv.close(resolve));
       fs.rmSync(tmp, { recursive: true, force: true });

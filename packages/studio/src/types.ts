@@ -47,8 +47,11 @@ export const StudioSceneVisualSchema = z.object({
   url: z.string().optional(),
   traceZip: z.string().optional(),
   actionsJson: z.string().optional(),
+  actionsModule: z.string().optional(),
   cameraZoom: z.boolean().optional(),
   captureAudio: z.boolean().optional(),
+  interceptSpeechSynthesis: z.boolean().optional(),
+  pacing: z.enum(["calm", "snappy", "exact"]).optional(),
 });
 export type StudioSceneVisual = z.infer<typeof StudioSceneVisualSchema>;
 
@@ -60,6 +63,7 @@ export const StudioNarrationTurnSchema = z.object({
   offsetSec: z.number().default(0),
   actionId: z.string().optional(),
   text: z.string().min(1),
+  spokenText: z.string().optional(),
 });
 export type StudioNarrationTurn = z.infer<typeof StudioNarrationTurnSchema>;
 
@@ -101,6 +105,11 @@ export const StudioProjectSpecSchema = z.object({
   locale: z.string().default("en-US"),
   allowLocaleFallback: z.boolean().default(false),
   pronunciations: z.record(z.string(), z.string()).default({}),
+  ttsModule: z.string().optional(),
+  cameraZoom: z.boolean().optional(),
+  idleHoldMotion: z.enum(["none", "subtle", "ken-burns"]).optional(),
+  pacing: z.enum(["calm", "snappy", "exact"]).optional(),
+  qaProfile: z.enum(["cinematic", "dashboard"]).default("cinematic"),
   captions: z.enum(["auto", "on", "off"]).default("auto"),
   music: z.string().default("synth:clean"),
   musicLevelDb: z.number().default(-19),
@@ -136,6 +145,7 @@ export const StudioBrandThemeSchema = z.object({
   captionStyle: z.enum(["pill", "karaoke", "subtitle"]).default("pill"),
   paddingPx: z.number().int().nonnegative().default(40),
   borderRadiusPx: z.number().int().nonnegative().default(16),
+  idleHoldMotion: z.enum(["none", "subtle", "ken-burns"]).optional(),
 });
 export type StudioBrandTheme = z.infer<typeof StudioBrandThemeSchema>;
 
@@ -192,5 +202,7 @@ export interface StudioRenderResult {
     readonly sopDir?: string;
     readonly interactiveDir?: string;
     readonly scormZip?: string;
+    readonly chaptersPath?: string;
+    readonly thumbnailPath?: string;
   };
 }

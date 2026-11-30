@@ -1,12 +1,16 @@
 import { execFile } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import {
   LocalMoonshineAsrProvider,
   type ResolvedTtsProvider,
   type SynthesizeResult,
+  type TtsProvider,
+  type TtsProviderFactory,
   buildCaptionSegmentsFromWordTimings,
+  estimateWordTimings,
   resolveTtsProvider,
   validateTtsLocale,
 } from "@astrake/recorder-ai";
@@ -19,6 +23,7 @@ import {
 } from "@astrake/recorder-capture-web";
 import { emitInteractiveEmbed, emitScormPackage, emitSopGuide } from "@astrake/recorder-emitters";
 import {
+  type IdleHoldMotionMode,
   type MixNarrationCueInput,
   type SfxCueInput,
   createNativeAiBridge,
@@ -38,6 +43,7 @@ import {
   resolveStudioChromiumLaunchOptions,
   shouldDelegatePlaywrightToNode,
 } from "./frame-step.js";
+import { generatePublishPack } from "./publish-pack.js";
 import { loadStudioProject, syncSceneTimingsToScript } from "./script.js";
 import { aspectToDimensions } from "./stage-kit.js";
 import { type StitchBeatInput, stitchFSceneBundles } from "./stitcher.js";
@@ -82,8 +88,10 @@ export interface StudioRenderOptions {
   readonly noCaptions?: boolean;
   readonly allowLocaleFallback?: boolean;
   readonly syncScript?: boolean;
+  readonly thumbnail?: boolean;
   readonly ffmpegPath?: string;
   readonly emitFormats?: ReadonlyArray<"sop" | "interactive" | "scorm">;
+  readonly ttsProviders?: Record<string, TtsProvider | TtsProviderFactory>;
 }
 
 function nextRenderPath(rendersDir: string, slug: string): string {
@@ -136,12 +144,132 @@ function pruneRenders(rendersDir: string, slug: string, latestPath: string, fina
   }
 }
 
+interface SynthesizedTurnSummary {
+  readonly id: string;
+  readonly sceneId: string;
+  readonly speaker: string;
+  readonly anchorKind: StudioNarrationTurn["anchorKind"];
+  readonly offsetSec: number;
+  readonly actionId?: string;
+  readonly text: string;
+  readonly spokenText?: string;
+  readonly durationMs: number;
+}
+
+interface PlannedCaptureTurn extends SynthesizedTurnSummary {
+  readonly plannedStartMs: number;
+  readonly plannedEndMs: number;
+}
+
+interface ChoreographyActionInput extends Record<string, unknown> {
+  type: string;
+  ms?: number;
+  pauseAfter?: number;
+  durationFromTurn?: string;
+  pauseUntilTurnEnd?: string;
+  turnOffsetMs?: number;
+}
+
+function buildPlannedCaptureTurns(
+  turns: ReadonlyArray<SynthesizedTurnSummary>,
+): PlannedCaptureTurn[] {
+  let cursorMs = 0;
+  return turns.map((t, idx) => {
+    const gap = idx === 0 ? Math.max(0, t.offsetSec * 1000) : MIN_SPEECH_GAP_MS;
+    const plannedStartMs =
+      t.anchorKind === "offset"
+        ? Math.max(cursorMs + (idx === 0 ? 0 : MIN_SPEECH_GAP_MS), t.offsetSec * 1000)
+        : cursorMs + gap;
+    const plannedEndMs = plannedStartMs + t.durationMs;
+    cursorMs = plannedEndMs;
+    return { ...t, plannedStartMs, plannedEndMs };
+  });
+}
+
+function estimateActionExecutionBaseMs(act: ChoreographyActionInput): number {
+  switch (act.type) {
+    case "wait":
+    case "waitForAudioIdle":
+      return 0;
+    case "scrollTo":
+      return Math.max(0, Number(act.durationMs ?? 600));
+    case "type":
+      return Math.max(120, String(act.text ?? "").length * 65 + 160);
+    case "click":
+    case "hover":
+    case "select":
+      return 260;
+    default:
+      return 200;
+  }
+}
+
+function resolveChoreographyActions(
+  rawActions: ReadonlyArray<ChoreographyActionInput>,
+  plannedTurns: ReadonlyArray<PlannedCaptureTurn>,
+): WebRecorderAction[] {
+  const byId = new Map<string, PlannedCaptureTurn>(plannedTurns.map((t) => [t.id, t]));
+  const out: WebRecorderAction[] = [];
+  let elapsedMs = 0;
+
+  for (const item of rawActions) {
+    const {
+      durationFromTurn: _durationFromTurn,
+      pauseUntilTurnEnd: _pauseUntilTurnEnd,
+      turnOffsetMs: _turnOffsetMs,
+      ...rest
+    } = item;
+    const copy: Record<string, unknown> = { ...rest };
+    const durationFromTurn =
+      typeof item.durationFromTurn === "string" ? item.durationFromTurn.trim() : undefined;
+    const pauseUntilTurnEnd =
+      typeof item.pauseUntilTurnEnd === "string" ? item.pauseUntilTurnEnd.trim() : undefined;
+    const extraOffsetMs = Number(item.turnOffsetMs ?? 0) || 0;
+
+    const baseMs = estimateActionExecutionBaseMs(item);
+    let computedHoldMs: number | undefined;
+
+    if (durationFromTurn) {
+      const targetTurn = byId.get(durationFromTurn);
+      if (!targetTurn) {
+        throw new Error(`Capture choreography references unknown turn "${durationFromTurn}"`);
+      }
+      computedHoldMs = Math.max(0, Math.round(targetTurn.durationMs + extraOffsetMs));
+    } else if (pauseUntilTurnEnd) {
+      const targetTurn = byId.get(pauseUntilTurnEnd);
+      if (!targetTurn) {
+        throw new Error(`Capture choreography references unknown turn "${pauseUntilTurnEnd}"`);
+      }
+      const targetEnd = targetTurn.plannedEndMs + extraOffsetMs;
+      computedHoldMs = Math.max(0, Math.round(targetEnd - (elapsedMs + baseMs)));
+    }
+
+    if (computedHoldMs !== undefined) {
+      if (item.type === "wait") {
+        copy.ms = computedHoldMs;
+      } else {
+        copy.pauseAfter = computedHoldMs;
+      }
+    }
+
+    const stepHoldMs =
+      item.type === "wait"
+        ? Math.max(0, Number(copy.ms ?? 800))
+        : Math.max(0, Number(copy.pauseAfter ?? 450));
+    elapsedMs += baseMs + stepHoldMs;
+    out.push(copy as unknown as WebRecorderAction);
+  }
+  return out;
+}
+
 async function renderCaptureBeat(options: {
   readonly projectDir: string;
   readonly scene: StudioSceneSpec;
   readonly outSceneDir: string;
   readonly durationSec: number;
   readonly aspect: StudioAspect;
+  readonly defaultPacing?: "calm" | "snappy" | "exact";
+  readonly turns?: ReadonlyArray<SynthesizedTurnSummary>;
   readonly ffmpegPath?: string;
 }): Promise<string> {
   const v = options.scene.visual;
@@ -162,11 +290,48 @@ async function renderCaptureBeat(options: {
   }
 
   if (v.url) {
+    const plannedTurns = buildPlannedCaptureTurns(options.turns ?? []);
+    const turnsById = Object.fromEntries(plannedTurns.map((t) => [t.id, t]));
+    const totalSpeechMs = plannedTurns.reduce((max, t) => Math.max(max, t.plannedEndMs), 0);
+
     let actions: WebRecorderAction[] = [];
-    if (v.actionsJson) {
+    if (v.actionsModule) {
+      const modAbs = path.resolve(options.projectDir, v.actionsModule);
+      const imported = (await import(pathToFileURL(modAbs).href)) as {
+        buildActions?: (ctx: {
+          scene: StudioSceneSpec;
+          turns: PlannedCaptureTurn[];
+          turnsById: Record<string, PlannedCaptureTurn>;
+          totalSpeechMs: number;
+        }) => Promise<WebRecorderAction[]> | WebRecorderAction[];
+        default?: (ctx: {
+          scene: StudioSceneSpec;
+          turns: PlannedCaptureTurn[];
+          turnsById: Record<string, PlannedCaptureTurn>;
+          totalSpeechMs: number;
+        }) => Promise<WebRecorderAction[]> | WebRecorderAction[];
+      };
+      const fn = imported.buildActions ?? imported.default;
+      if (typeof fn !== "function") {
+        throw new Error(
+          `actionsModule "${v.actionsModule}" must export buildActions(ctx) or default function`,
+        );
+      }
+      const built = await fn({
+        scene: options.scene,
+        turns: plannedTurns,
+        turnsById,
+        totalSpeechMs,
+      });
+      actions = resolveChoreographyActions(
+        built as unknown as ChoreographyActionInput[],
+        plannedTurns,
+      );
+    } else if (v.actionsJson) {
       const actionsAbs = path.resolve(options.projectDir, v.actionsJson);
       if (fs.existsSync(actionsAbs)) {
-        actions = JSON.parse(fs.readFileSync(actionsAbs, "utf8")) as WebRecorderAction[];
+        const parsed = JSON.parse(fs.readFileSync(actionsAbs, "utf8")) as ChoreographyActionInput[];
+        actions = resolveChoreographyActions(parsed, plannedTurns);
       }
     }
     if (actions.length === 0) {
@@ -184,6 +349,8 @@ async function renderCaptureBeat(options: {
       height,
       strict: false,
       captureAudio: Boolean(v.captureAudio),
+      interceptSpeechSynthesis: v.interceptSpeechSynthesis,
+      pacing: v.pacing ?? options.defaultPacing,
       ffmpegPath: options.ffmpegPath,
     };
     if (shouldDelegatePlaywrightToNode()) {
@@ -321,6 +488,20 @@ export async function renderStudioProject(
   const nativeAiBridge = createNativeAiBridge();
   const allowLocaleFallback = options.allowLocaleFallback ?? spec.allowLocaleFallback;
 
+  let mergedTtsProviders: Record<string, TtsProvider | TtsProviderFactory> | undefined =
+    options.ttsProviders ? { ...options.ttsProviders } : undefined;
+  if (spec.ttsModule) {
+    const modAbs = path.resolve(projectDir, spec.ttsModule);
+    const mod = (await import(pathToFileURL(modAbs).href)) as {
+      ttsProviders?: Record<string, TtsProvider | TtsProviderFactory>;
+      default?: Record<string, TtsProvider | TtsProviderFactory>;
+    };
+    const loaded = mod.ttsProviders ?? mod.default;
+    if (loaded && typeof loaded === "object") {
+      mergedTtsProviders = { ...loaded, ...(mergedTtsProviders ?? {}) };
+    }
+  }
+
   // 1. Resolve per-role TTS providers, validate locale support up front, & synthesize explicit turns
   const roleVoiceSpecs: Record<string, string> = {
     narrator: spec.voice,
@@ -333,10 +514,12 @@ export async function renderStudioProject(
     if (cached) return cached;
     const rawSpec = roleVoiceSpecs[role] ?? roleVoiceSpecs.narrator ?? "none";
     const resolved = options.noVoice
-      ? { kind: "none" as const, provider: null }
+      ? { kind: "none" as const, params: {}, provider: null }
       : resolveTtsProvider(rawSpec, {
           nativeBridge: nativeAiBridge,
           allowOfflineFallback: true,
+          ffmpegPath: options.ffmpegPath,
+          ttsProviders: mergedTtsProviders,
         });
     if (resolved.provider) {
       validateTtsLocale(resolved.provider, spec.locale, { allowFallback: allowLocaleFallback });
@@ -370,6 +553,7 @@ export async function renderStudioProject(
     readonly offsetSec: number;
     readonly actionId?: string;
     readonly text: string;
+    readonly spokenText?: string;
     readonly voice: string;
     readonly result: SynthesizeResult;
     readonly words: FSceneWordTiming[];
@@ -385,26 +569,33 @@ export async function renderStudioProject(
   ): Promise<SynthesizedTurn | null> => {
     const ttsResolved = getVoiceForRole(turn.speaker);
     const cleanText = applyCaptionFixes(turn.text, spec.captionFixes).trim();
-    if (!ttsResolved.provider || !cleanText) return null;
+    const synthText = applyCaptionFixes(turn.spokenText ?? cleanText, spec.captionFixes).trim();
+    if (!ttsResolved.provider || !cleanText || !synthText) return null;
 
     const targetLocale = localeOverride || spec.locale;
     const wavPath = path.join(audioDir, `voice-${turn.id}.wav`);
     const synth = await ttsResolved.provider.synthesize({
-      text: cleanText,
+      text: synthText,
       locale: targetLocale,
       voice: ttsResolved.voice,
       speed: spec.voiceSpeed,
       outputPath: wavPath,
       pronunciationOverrides: spec.pronunciations,
+      params: ttsResolved.params,
     });
 
-    let words = synth.wordTimings;
+    const isDualScript = Boolean(turn.spokenText && synthText !== cleanText);
+    let words = isDualScript
+      ? estimateWordTimings(cleanText, synth.audio.durationMs)
+      : synth.wordTimings;
     if (words.length === 0) {
-      words = await asrProvider.alignWords({
-        wavBytes: synth.audio.wavBytes,
-        referenceText: cleanText,
-        locale: targetLocale,
-      });
+      words = isDualScript
+        ? estimateWordTimings(cleanText, synth.audio.durationMs)
+        : await asrProvider.alignWords({
+            wavBytes: synth.audio.wavBytes,
+            referenceText: cleanText,
+            locale: targetLocale,
+          });
     }
     return {
       id: turn.id,
@@ -414,6 +605,7 @@ export async function renderStudioProject(
       offsetSec: turn.offsetSec,
       actionId: turn.actionId,
       text: cleanText,
+      spokenText: turn.spokenText,
       voice: ttsResolved.voice ?? "default",
       result: synth,
       words,
@@ -493,6 +685,8 @@ export async function renderStudioProject(
           outSceneDir: beatDir,
           durationSec: stageDurSec,
           aspect,
+          defaultPacing: spec.pacing,
+          turns,
           ffmpegPath: probe?.ffmpegPath ?? options.ffmpegPath,
         });
 
@@ -575,11 +769,16 @@ export async function renderStudioProject(
         resolvedBeatDir = stageRes.sceneDir;
       }
 
+      const beatDisableZoom =
+        scene.visual.kind === "capture" &&
+        (scene.visual.cameraZoom === false ||
+          (spec.cameraZoom === false && scene.visual.cameraZoom !== true));
       stitchInputs.push({
         id: scene.id,
         sceneDir: resolvedBeatDir,
         label: scene.visual.headline ?? scene.note ?? scene.id,
         minDurationMs: beatMinDurationMs,
+        disableZoom: beatDisableZoom,
       });
     }
   } finally {
@@ -606,6 +805,8 @@ export async function renderStudioProject(
 
   interface ScheduledTurn {
     readonly turn: SynthesizedTurn;
+    readonly desiredStartMs: number;
+    readonly driftMs: number;
     readonly actualStartMs: number;
     readonly actualEndMs: number;
   }
@@ -654,8 +855,15 @@ export async function renderStudioProject(
         Math.round(Math.max(item.desiredStartMs, lastEndMs + MIN_SPEECH_GAP_MS)),
       );
       const actualEndMs = Math.round((actualStartMs + item.turn.durationMs) * 100) / 100;
+      const driftMs = Math.round(Math.abs(actualStartMs - item.desiredStartMs) * 100) / 100;
       lastEndMs = actualEndMs;
-      out.push({ turn: item.turn, actualStartMs, actualEndMs });
+      out.push({
+        turn: item.turn,
+        desiredStartMs: Math.round(item.desiredStartMs * 100) / 100,
+        driftMs,
+        actualStartMs,
+        actualEndMs,
+      });
     }
     return out;
   };
@@ -692,15 +900,28 @@ export async function renderStudioProject(
     );
   }
 
+  const sceneKindById = new Map(spec.scenes.map((sc) => [sc.id, sc.visual.kind]));
   fs.writeFileSync(
     path.join(workDir, "audio-schedule.json"),
     `${JSON.stringify(
       {
         minGapMs: MIN_SPEECH_GAP_MS,
+        spans: stitched.spans.map((sp) => ({
+          id: sp.id,
+          isCapture: sceneKindById.get(sp.id) === "capture",
+          startMs: sp.startMs,
+          endMs: sp.endMs,
+          rawDurationMs: sp.rawDurationMs,
+          tailHoldMs: sp.tailHoldMs,
+        })),
         intervals: scheduledTurns.map((s) => ({
           id: s.turn.id,
           sceneId: s.turn.sceneId,
           speaker: s.turn.speaker,
+          anchorKind: s.turn.anchorKind,
+          actionId: s.turn.actionId,
+          desiredStartMs: s.desiredStartMs,
+          driftMs: s.driftMs,
           startMs: s.actualStartMs,
           endMs: s.actualEndMs,
           text: s.turn.text,
@@ -888,6 +1109,13 @@ export async function renderStudioProject(
     fullBleed: !hasCaptureBeat,
   });
 
+  const anyCaptureZoomEnabled = spec.scenes.some(
+    (s) => s.visual.kind === "capture" && s.visual.cameraZoom !== false,
+  );
+  const enableCameraZoom = spec.cameraZoom !== undefined ? spec.cameraZoom : anyCaptureZoomEnabled;
+  const idleHoldMotion: IdleHoldMotionMode =
+    spec.idleHoldMotion ?? brand.idleHoldMotion ?? (enableCameraZoom ? "subtle" : "none");
+
   const rendered = await renderScene({
     sceneDir: masterSceneDir,
     outputPath,
@@ -895,7 +1123,8 @@ export async function renderStudioProject(
     format: "mp4-auto",
     fps,
     brandKit,
-    enableCameraZoom: hasCaptureBeat,
+    enableCameraZoom,
+    idleHoldMotion,
     captionLocale: captionsEnabled ? spec.locale : undefined,
     ffmpegPath: options.ffmpegPath,
     verify: true,
@@ -904,7 +1133,18 @@ export async function renderStudioProject(
 
   pruneRenders(rendersDir, spec.slug, outputPath, !draft);
 
-  let artifacts: StudioRenderResult["artifacts"];
+  const publishPack = await generatePublishPack({
+    projectDir,
+    videoPath: rendered.outputPath,
+    brand: options.brand ?? spec.brandPresetOrPath,
+    thumbnail: Boolean(options.thumbnail),
+    ffmpegPath: options.ffmpegPath,
+  });
+
+  let artifacts: StudioRenderResult["artifacts"] = {
+    chaptersPath: publishPack.chaptersPath,
+    ...(publishPack.thumbnailPath ? { thumbnailPath: publishPack.thumbnailPath } : {}),
+  };
   if (options.emitFormats && options.emitFormats.length > 0) {
     const delivDir = path.join(projectDir, "deliverables");
     fs.mkdirSync(delivDir, { recursive: true });
@@ -939,7 +1179,12 @@ export async function renderStudioProject(
       );
       scormZip = scRes.zipPath;
     }
-    artifacts = { sopDir, interactiveDir, scormZip };
+    artifacts = {
+      ...artifacts,
+      sopDir,
+      interactiveDir,
+      scormZip,
+    };
   }
 
   return {

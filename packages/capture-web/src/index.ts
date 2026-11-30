@@ -19,14 +19,18 @@ export {
   computeKeystrokeDelay,
   createRng,
   DEFAULT_PACING_RULES,
+  EXACT_PACING_PROFILE,
   moveMouseHuman,
   PACING_PROFILE,
+  resolvePacingProfile,
   resolvePauseMs,
   resolveWaitMs,
+  SNAPPY_PACING_PROFILE,
   typeHuman,
   type KeystrokeTrace,
   type PacingActionInput,
   type PacingMouseSession,
+  type PacingPresetName,
 } from "./pacing/pacing.js";
 
 export {

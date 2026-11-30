@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-core-linux-x64-gnu",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Prebuilt native binary for @astrake/recorder on Linux x64 glibc",
   "license": "MIT",
   "author": "Astrake India",

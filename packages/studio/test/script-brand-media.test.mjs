@@ -9,10 +9,12 @@ import {
   BUILTIN_BRAND_PRESETS,
   brandToRecorderBrandKit,
   evaluateMotionLiveliness,
+  formatYoutubeChapters,
   ingestMediaImage,
   parseStudioScript,
   readMediaSources,
   resolveStudioBrand,
+  sanitizeYoutubeText,
   scaffoldStudioProject,
   syncSceneTimingsToScript,
 } from "../dist/index.js";
@@ -216,5 +218,93 @@ Allow locale fallback: true
     assert.equal(spec.scenes[1]?.turns[1]?.speaker, "operator");
     assert.equal(spec.scenes[1]?.turns[2]?.anchorKind, "after");
     assert.equal(spec.scenes[1]?.turns[2]?.speaker, "app");
+  });
+
+  it("parses v0.4 dual-script spoken lines, choreography/camera/QA directives, dashboard motion, and YouTube chapter sanitization", () => {
+    const md = `# script.md: indic-voice-demo
+Mode: demo
+Aspect: 16:9
+Locale: en-IN
+Voice: edge:en-IN-PrabhatNeural?rate=+8%
+Voices: narrator=edge:en-IN-PrabhatNeural?rate=+8%, operator=indic:12
+TTS module: ./custom-tts.mjs
+Camera zoom: false
+Idle motion: none
+Pacing: exact
+QA profile: dashboard
+
+## Narration
+- s01@after [operator]: Thik ache, weighbridge theke gate pass pathiye dichi. || spoken: ঠিক আছে, ওয়েব্রিজ থেকে গেট পাস পাঠিয়ে দিচ্ছি।
+
+## Scenes
+| id | start | end | visual | note |
+|---|---|---|---|---|
+| s01 | auto | auto(3.0s) | capture: url=http://127.0.0.1:5173 ; actionsModule=captures/s01.mjs ; zoom=false ; interceptSpeech=true ; pacing=snappy | Dashboard -> Gate Pass <Modal> |
+`;
+    const spec = parseStudioScript(md);
+    assert.equal(spec.ttsModule, "./custom-tts.mjs");
+    assert.equal(spec.cameraZoom, false);
+    assert.equal(spec.idleHoldMotion, "none");
+    assert.equal(spec.pacing, "exact");
+    assert.equal(spec.qaProfile, "dashboard");
+    assert.equal(spec.scenes[0]?.visual.actionsModule, "captures/s01.mjs");
+    assert.equal(spec.scenes[0]?.visual.cameraZoom, false);
+    assert.equal(spec.scenes[0]?.visual.interceptSpeechSynthesis, true);
+    assert.equal(spec.scenes[0]?.visual.pacing, "snappy");
+    assert.equal(
+      spec.scenes[0]?.turns[0]?.text,
+      "Thik ache, weighbridge theke gate pass pathiye dichi.",
+    );
+    assert.equal(spec.scenes[0]?.turns[0]?.spokenText, "ঠিক আছে, ওয়েব্রিজ থেকে গেট পাস পাঠিয়ে দিচ্ছি।");
+
+    // Dashboard motion_liveliness permits <=6.0s stillness during active speech & >=35% active
+    const diffs = [
+      1.2,
+      1.4,
+      1.1,
+      1.5, // 2.0s active
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01,
+      0.01, // 5.0s speech hold (t=2s..7s)
+      1.0,
+      1.2,
+      1.3,
+      1.4, // 2.0s active
+    ];
+    const speechWin = [{ startMs: 1800, endMs: 7500 }];
+    assert.equal(
+      evaluateMotionLiveliness(diffs, 9.5, { profile: "cinematic", speechIntervals: speechWin })
+        .passed,
+      false,
+    );
+    assert.equal(
+      evaluateMotionLiveliness(diffs, 9.5, { profile: "dashboard", speechIntervals: speechWin })
+        .passed,
+      true,
+    );
+
+    // Silent hold >=4.0s still fails dashboard profile
+    assert.equal(
+      evaluateMotionLiveliness(diffs, 9.5, { profile: "dashboard", speechIntervals: [] }).passed,
+      false,
+    );
+
+    // YouTube chapter sanitization strips < and > and enforces 0:00 start
+    const sanitized = sanitizeYoutubeText("Weighbridge -> Gate Pass <Modal> >= 100");
+    assert.equal(sanitized.includes("<"), false);
+    assert.equal(sanitized.includes(">"), false);
+    assert.ok(sanitized.includes("→"));
+    const chaptersTxt = formatYoutubeChapters([
+      { startSec: 0, title: "Intro <Hook>" },
+      { startSec: 65, title: "Operator -> Approve" },
+    ]);
+    assert.match(chaptersTxt, /^0:00 Intro Hook\n1:05 Operator → Approve\n$/);
   });
 });

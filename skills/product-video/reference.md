@@ -9,15 +9,18 @@ npx astrake-recorder studio init ./my-video --mode demo|walkthrough|presentation
 # Fast ~3s pre-flight contact sheet (work/preview/contact.jpg)
 npx astrake-recorder studio preview ./my-video
 
-# Render draft or production MP4 (+ optional SOP, clickable walkthrough, SCORM deliverables)
+# Render draft or production MP4 (+ optional thumbnail, SOP, clickable walkthrough, SCORM deliverables)
 npx astrake-recorder studio render ./my-video --draft
-npx astrake-recorder studio render ./my-video --emit sop,interactive,scorm
+npx astrake-recorder studio render ./my-video --emit sop,interactive,scorm --thumbnail
 
-# Run 11-check automated QA gate + export contact.jpg & opening.jpg
-npx astrake-recorder qa ./my-video
+# Generate YouTube-sanitized work/youtube-chapters.txt + < 2 MB 1280x720 work/thumbnail.png
+npx astrake-recorder studio publish-pack ./my-video
 
-# Pull local ONNX models (+ optional extra Kokoro HF voices out of 55)
-npx astrake-recorder models pull kokoro-82m-q8 moonshine-base-en --voice am_adam,bf_alice
+# Run 13-check automated QA gate + export contact.jpg & opening.jpg
+npx astrake-recorder qa ./my-video --qa-profile dashboard
+
+# Pull local ONNX models (+ optional extra Kokoro voices or 13-language Indic ONNX pack)
+npx astrake-recorder models pull kokoro-82m-q8 moonshine-base-en indic-rasa-13 --voice am_adam,bf_alice
 
 # Interactive frame-pinned browser review UI (work/feedback.md)
 npx astrake-recorder review ./my-video --port 8791
@@ -35,8 +38,8 @@ npx astrake-recorder media clip <local|url> ./my-video/media/demo.mp4 --start 2 
 
 - `studio_init` — scaffold `script.md` and `brand.json`
 - `studio_preview` — capture 8-frame tiled `work/preview/contact.jpg`
-- `studio_render` — render unified `.fscene` timeline + audio/SFX + deliverables
-- `studio_qa` — run all 11 automated checks + contact sheets
+- `studio_render` — render unified `.fscene` timeline + audio/SFX + `work/youtube-chapters.txt` + deliverables
+- `studio_qa` — run all 13 automated checks + contact sheets
 - `studio_media` — normalize images/clips and record provenance in `work/media-sources.json`
 - `synthesize_sfx` — generate procedural stereo WAV cues (`click`, `pop`, `tick`, `whoosh`, `zoom`, `impact`, `chime`, `riser`) or ambient synth beds (`clean`, `warm`, `pulse`, `minimal`)
 - Live software tools: `record_page`, `interact_page`, `stop_recording`, `import_playwright_trace`, `render_studio`, `narrate_scene`, `emit_artifacts`, `doctor`
@@ -50,18 +53,23 @@ npx astrake-recorder media clip <local|url> ./my-video/media/demo.mp4 --start 2 
 - `Aspect:` `16:9` (`1920x1080`) | `9:16` (`1080x1920`) | `1:1` (`1080x1080`)
 - `Audience:` `general` | `eli5` | `technical`
 - `Brand:` `studio-dark` | `studio-light` | `editorial-paper` | `product-blueprint` | `<path/to/brand.json>`
-- `Voice:` `kokoro[:voice]` | `gemini[:voice]` | `elevenlabs[:voiceId]` | `openai[:voice]` | `none`
-- `Voices:` `narrator=kokoro:af_heart, operator=kokoro:am_michael, app=kokoro:bf_emma`
-- `Locale:` `en-US` | `en-GB` | `en-IN` | ... (`Allow locale fallback: true` or `--allow-locale-fallback`)
+- `Voice:` `kokoro[:voice]` | `indic[:speakerId]` | `edge:<voice>[?rate=+8%]` | `gemini[:voice]` | `elevenlabs[:voiceId]` | `openai[:voice]` | `<customProvider>[:voice]` | `none`
+- `Voices:` `narrator=kokoro:af_heart, operator=edge:en-IN-PrabhatNeural?rate=+8%, app=indic:12`
+- `Locale:` `en-US` | `en-GB` | `hi-IN` | `bn-IN` | `en-IN` | ... (`Allow locale fallback: true` or `--allow-locale-fallback`)
+- `TTS module:` `./custom-tts.mjs` (registers a custom `TtsProvider`)
+- `Camera zoom:` `on` | `off`
+- `Idle motion:` `subtle` | `ken-burns` | `none`
+- `Pacing:` `calm` | `snappy` | `exact`
+- `QA profile:` `cinematic` | `dashboard`
 - `Music:` `synth:clean` | `synth:warm` | `synth:pulse` | `synth:minimal` | `<audio_path>` | `none`
 - `Sound effects:` `on` | `off`
 - `Captions:` `auto` | `on` | `off`
 
-### Multi-Speaker & Action-Anchored `## Narration`
+### Multi-Speaker, Dual-Script & Action-Anchored `## Narration`
 ```markdown
 ## Narration
 - s01: Opening hook line rendered in the narrator voice.
-- s02@0.5s [narrator]: Timed offset inside scene s02.
+- s02@0.5s [narrator]: GSTIN matches cleanly || spoken: G S T I N matches cleanly
 - s02@action:play-btn+0.2s [operator]: Anchored to action id "play-btn" in actions.json.
 - s02@after [app]: Follows the previous turn cleanly with a >=250ms non-overlapping gap.
 
@@ -71,7 +79,7 @@ npx astrake-recorder media clip <local|url> ./my-video/media/demo.mp4 --start 2 
 ```
 
 ### Visual Directives (`## Scenes`)
-- `capture: ./session.fscene` or `capture: trace=./trace.zip` or `capture: url=https://app.example.com ; actions=actions.json ; audio=true` (`waitForAudioIdle` + Web Audio / `speechSynthesis` capture)
+- `capture: ./session.fscene` or `capture: trace=./trace.zip` or `capture: url=https://app.example.com ; actions=actions.json ; actionsModule=plan.mjs ; audio=true ; interceptSpeech=true ; pacing=exact ; zoom=false|1.35` (`durationFromTurn`, `pauseUntilTurnEnd`, `scrollTo`, `waitForAudioIdle`, and Web Audio / `speechSynthesis` capture)
 - `stage: graphics/custom.html ; Custom Label`
 - `media: media/product.png ; Caption ; Credit`
 - `hook: Headline ; Subtext ; BADGE`

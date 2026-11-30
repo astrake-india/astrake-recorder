@@ -71,6 +71,12 @@ export function parseVisualDirective(rawInput: string): StudioSceneVisual {
       const first = parts[0];
       const isDirectPath = first !== undefined && !first.includes("=") && !first.startsWith("http");
       const isDirectUrl = Boolean(first?.startsWith("http"));
+      const pacingRaw = kv.pacing?.toLowerCase();
+      const pacingVal =
+        pacingRaw === "calm" || pacingRaw === "snappy" || pacingRaw === "exact"
+          ? pacingRaw
+          : undefined;
+      const interceptRaw = kv.interceptspeech ?? kv.interceptspeechsynthesis;
       return {
         kind: "capture",
         raw: trimmed,
@@ -79,9 +85,13 @@ export function parseVisualDirective(rawInput: string): StudioSceneVisual {
         url: kv.url ?? (isDirectUrl ? first : undefined),
         traceZip: kv.trace ?? (isDirectPath && first.endsWith(".zip") ? first : undefined),
         actionsJson: kv.actions ?? kv.script,
+        actionsModule: kv.actionsmodule ?? kv["actions-module"],
         label: kv.label ?? kv.title,
-        cameraZoom: kv.zoom !== "false",
+        cameraZoom: kv.zoom === undefined ? undefined : kv.zoom.toLowerCase() !== "false",
         captureAudio: kv.audio === "true" || kv.audio === "1" || kv.captureaudio === "true",
+        interceptSpeechSynthesis:
+          interceptRaw === undefined ? undefined : interceptRaw === "true" || interceptRaw === "1",
+        pacing: pacingVal,
       };
     }
     case "stage": {
@@ -274,7 +284,10 @@ function parseNarrationLine(line: string, index: number): StudioNarrationTurn | 
   const sceneId = (match[1] ?? "").trim();
   const anchorRaw = (match[2] ?? "").trim();
   const speaker = (match[3] ?? "narrator").trim().toLowerCase() || "narrator";
-  const text = (match[4] ?? "").trim();
+  const rawBody = (match[4] ?? "").trim();
+  const dualParts = rawBody.split(/\s*\|\|\s*spoken\s*:\s*/i);
+  const text = (dualParts[0] ?? "").trim();
+  const spokenText = dualParts[1]?.trim() || undefined;
   if (!sceneId || !text) return null;
 
   let anchorKind: StudioNarrationTurn["anchorKind"] = "scene";
@@ -310,6 +323,7 @@ function parseNarrationLine(line: string, index: number): StudioNarrationTurn | 
     offsetSec,
     actionId,
     text,
+    ...(spokenText ? { spokenText } : {}),
   };
 }
 
@@ -470,6 +484,30 @@ export function parseStudioScript(
   const voices = parseVoicesHeader(headers.get("voices"));
   const primaryVoice = headers.get("voice") ?? voices.narrator ?? "kokoro:af_heart";
 
+  const cameraZoomHeader = headers.get("camera zoom")?.toLowerCase();
+  const cameraZoom =
+    cameraZoomHeader === undefined
+      ? undefined
+      : cameraZoomHeader !== "false" && cameraZoomHeader !== "off" && cameraZoomHeader !== "no";
+
+  const idleMotionHeader = (
+    headers.get("idle motion") ?? headers.get("idle hold motion")
+  )?.toLowerCase();
+  const idleHoldMotion =
+    idleMotionHeader === "none" || idleMotionHeader === "subtle" || idleMotionHeader === "ken-burns"
+      ? idleMotionHeader
+      : undefined;
+
+  const pacingHeader = headers.get("pacing")?.toLowerCase();
+  const pacing =
+    pacingHeader === "calm" || pacingHeader === "snappy" || pacingHeader === "exact"
+      ? pacingHeader
+      : undefined;
+
+  const qaProfileHeader = headers.get("qa profile")?.toLowerCase();
+  const qaProfile = qaProfileHeader === "dashboard" ? "dashboard" : "cinematic";
+  const ttsModule = headers.get("tts module")?.trim() || undefined;
+
   const scenes: StudioSceneSpec[] = sceneRows.map((row) => {
     const startInfo = parseTimeCell(row.startRaw);
     const endInfo = parseTimeCell(row.endRaw);
@@ -502,6 +540,11 @@ export function parseStudioScript(
     allowLocaleFallback:
       allowFallbackRaw === "true" || allowFallbackRaw === "on" || allowFallbackRaw === "yes",
     pronunciations,
+    ttsModule,
+    cameraZoom,
+    idleHoldMotion,
+    pacing,
+    qaProfile,
     captions: captionsRaw === "on" || captionsRaw === "off" ? captionsRaw : "auto",
     music: headers.get("music") ?? "synth:clean",
     musicLevelDb: Number.isFinite(musicLevelRaw) ? musicLevelRaw : -19,

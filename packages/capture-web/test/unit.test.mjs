@@ -5,11 +5,13 @@ import path from "node:path";
 import { describe, it } from "node:test";
 import { PRODUCT_VERSION, parseFSceneManifest } from "@astrake/recorder-shared";
 import {
+  EXACT_PACING_PROFILE,
   GENERIC_WEB_PRESET,
   IONIC_VUE_PRESET,
   MonotonicFrameReorderBuffer,
   PACING_PROFILE,
   REKA_UI_PRESET,
+  SNAPPY_PACING_PROFILE,
   buildZoomChains,
   buildZoomSegments,
   computeCropForBbox,
@@ -17,6 +19,7 @@ import {
   createRng,
   planZoomCrops,
   resolveNodeExecutable,
+  resolvePacingProfile,
   resolvePauseMs,
   resolveUiPreset,
   resolveWaitMs,
@@ -162,16 +165,24 @@ describe("@astrake/recorder-capture-web unit tests", () => {
       resolvePauseMs({ type: "click", selector: "#primary-cta" }, PACING_PROFILE, customRules),
       1444,
     );
+    // Explicit pauseAfter and wait.ms are honored verbatim without requiring paceOverride
     assert.equal(
       resolvePauseMs(
-        { type: "click", selector: "#primary-cta", paceOverride: true, pauseAfter: 50 },
+        { type: "click", selector: "#primary-cta", pauseAfter: 50 },
         PACING_PROFILE,
         customRules,
       ),
       50,
     );
-    assert.equal(resolveWaitMs({ type: "wait", ms: 100 }), 800);
-    assert.equal(resolveWaitMs({ type: "wait", ms: 100, paceOverride: true }), 100);
+    assert.equal(resolveWaitMs({ type: "wait", ms: 100 }), 100);
+    assert.equal(resolveWaitMs({ type: "wait", ms: 4500 }), 4500);
+    assert.equal(resolveWaitMs({ type: "wait" }), PACING_PROFILE.pause.intro);
+
+    assert.equal(resolvePacingProfile("calm"), PACING_PROFILE);
+    assert.equal(resolvePacingProfile("snappy"), SNAPPY_PACING_PROFILE);
+    assert.equal(resolvePacingProfile("exact"), EXACT_PACING_PROFILE);
+    assert.equal(resolvePauseMs({ type: "click" }, EXACT_PACING_PROFILE), 0);
+    assert.equal(EXACT_PACING_PROFILE.pause.closing, 0);
   });
 
   it("resolves generic-web, reka-ui, and ionic-vue UI framework presets", () => {

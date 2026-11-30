@@ -314,7 +314,13 @@ impl PermissivePhonemizer {
                         "de" => phonemize_german_word(&seg),
                         "es" | "pt" | "it" => phonemize_romance_word(&seg, normalized_locale),
                         "fr" => phonemize_french_word(&seg),
-                        "hi" => phonemize_hindi_word(&seg),
+                        "hi" => {
+                            if seg.is_ascii() {
+                                self.phonemize_english_word(&seg, true)
+                            } else {
+                                phonemize_hindi_word(&seg)
+                            }
+                        }
                         "ja" | "ko" | "zh" => phonemize_cjk_romanized(&seg),
                         _ => self.phonemize_english_word(&seg, is_gb),
                     };
@@ -1245,50 +1251,172 @@ fn phonemize_french_word(word: &str) -> String {
     }
 }
 
-fn phonemize_hindi_word(word: &str) -> String {
-    let mut out = String::new();
-    for ch in word.chars() {
-        let mapped = match ch {
-            'अ' => "ə",
-            'आ' | 'ा' => "aː",
-            'इ' | 'ि' => "ɪ",
-            'ई' | 'ी' => "iː",
-            'उ' | 'ु' => "ʊ",
-            'ऊ' | 'ू' => "uː",
-            'ए' | 'े' => "eː",
-            'ऐ' | 'ै' => "ɛː",
-            'ओ' | 'ो' => "oː",
-            'औ' | 'ौ' => "ɔː",
-            'क' => "kə",
-            'ख' => "kʰə",
-            'ग' => "ɡə",
-            'च' => "ʧə",
-            'ज' => "ʤə",
-            'ट' | 'त' => "tə",
-            'ड' | 'द' => "də",
-            'न' | 'ण' => "nə",
-            'प' => "pə",
-            'फ' => "pʰə",
-            'ब' => "bə",
-            'भ' => "bʰə",
-            'म' => "mə",
-            'य' => "jə",
-            'र' => "ɾə",
-            'ल' => "lə",
-            'व' => "ʋə",
-            'श' | 'ष' => "ʃə",
-            'स' => "sə",
-            'ह' => "ɦə",
-            '्' => "",
-            'ं' | 'ँ' => "\u{0303}",
-            _ if ch.is_ascii_alphanumeric() => {
-                out.push(ch.to_ascii_lowercase());
-                continue;
-            }
-            _ => "ə",
-        };
-        out.push_str(mapped);
+fn devanagari_consonant_ipa(ch: char, with_nukta: bool) -> Option<&'static str> {
+    if with_nukta {
+        match ch {
+            'क' => return Some("q"),
+            'ख' => return Some("x"),
+            'ग' => return Some("ɣ"),
+            'ज' => return Some("z"),
+            'ड' => return Some("ɽ"),
+            'ढ' => return Some("ɽʰ"),
+            'फ' => return Some("f"),
+            'य' => return Some("j"),
+            _ => {}
+        }
     }
+    match ch {
+        'क' => Some("k"),
+        'ख' => Some("kʰ"),
+        'ग' => Some("ɡ"),
+        'घ' => Some("ɡʰ"),
+        'ङ' => Some("ŋ"),
+        'च' => Some("ʧ"),
+        'छ' => Some("ʧʰ"),
+        'ज' => Some("ʤ"),
+        'झ' => Some("ʤʰ"),
+        'ञ' => Some("ɲ"),
+        'ट' => Some("ʈ"),
+        'ठ' => Some("ʈʰ"),
+        'ड' => Some("ɖ"),
+        'ढ' => Some("ɖʰ"),
+        'ण' => Some("ɳ"),
+        'त' => Some("t"),
+        'थ' => Some("tʰ"),
+        'द' => Some("d"),
+        'ध' => Some("dʰ"),
+        'न' | 'ऩ' => Some("n"),
+        'प' => Some("p"),
+        'फ' => Some("pʰ"),
+        'ब' => Some("b"),
+        'भ' => Some("bʰ"),
+        'म' => Some("m"),
+        'य' | 'य़' => Some("j"),
+        'र' | 'ऱ' => Some("ɾ"),
+        'ल' | 'ळ' | 'ऴ' => Some("l"),
+        'व' => Some("ʋ"),
+        'श' => Some("ʃ"),
+        'ष' => Some("ʂ"),
+        'स' => Some("s"),
+        'ह' => Some("h"),
+        '\u{0958}' => Some("q"), // क़ precomposed NFC
+        '\u{0959}' => Some("x"), // ख़
+        '\u{095A}' => Some("ɣ"), // ग़
+        '\u{095B}' => Some("z"), // ज़
+        '\u{095C}' => Some("ɽ"), // ड़
+        '\u{095D}' => Some("ɽʰ"), // ढ़
+        '\u{095E}' => Some("f"), // फ़
+        _ => None,
+    }
+}
+
+fn devanagari_matra_ipa(ch: char) -> Option<&'static str> {
+    match ch {
+        'ा' => Some("ɑː"),
+        'ि' => Some("ɪ"),
+        'ी' => Some("iː"),
+        'ु' => Some("ʊ"),
+        'ू' => Some("uː"),
+        'ृ' => Some("ɾɪ"),
+        'े' => Some("eː"),
+        'ै' | 'ॅ' => Some("ɛː"),
+        'ो' => Some("oː"),
+        'ौ' | 'ॉ' => Some("ɔː"),
+        _ => None,
+    }
+}
+
+fn devanagari_independent_vowel_ipa(ch: char) -> Option<&'static str> {
+    match ch {
+        'अ' => Some("ə"),
+        'आ' => Some("ɑː"),
+        'इ' => Some("ɪ"),
+        'ई' => Some("iː"),
+        'उ' => Some("ʊ"),
+        'ऊ' => Some("uː"),
+        'ऋ' => Some("ɾɪ"),
+        'ए' => Some("eː"),
+        'ऐ' | 'ऍ' => Some("ɛː"),
+        'ओ' => Some("oː"),
+        'औ' | 'ऑ' => Some("ɔː"),
+        _ => None,
+    }
+}
+
+fn phonemize_hindi_word(word: &str) -> String {
+    let chars: Vec<char> = word.chars().collect();
+    let len = chars.len();
+    let mut out = String::with_capacity(len * 3);
+    let mut i = 0_usize;
+    let mut consonant_count = 0_usize;
+
+    while i < len {
+        let ch = chars[i];
+        if let Some(vow) = devanagari_independent_vowel_ipa(ch) {
+            out.push_str(vow);
+            i += 1;
+            continue;
+        }
+        if ch == '्' {
+            i += 1;
+            continue;
+        }
+        if ch == 'ं' || ch == 'ँ' {
+            out.push('\u{0303}');
+            i += 1;
+            continue;
+        }
+        if ch == 'ः' {
+            out.push('h');
+            i += 1;
+            continue;
+        }
+        if let Some(matra) = devanagari_matra_ipa(ch) {
+            out.push_str(matra);
+            i += 1;
+            continue;
+        }
+
+        let has_nukta = chars.get(i + 1) == Some(&'़');
+        if let Some(cons) = devanagari_consonant_ipa(ch, has_nukta) {
+            consonant_count += 1;
+            out.push_str(cons);
+            let mut next_idx = i + if has_nukta { 2 } else { 1 };
+
+            if let Some(&next_ch) = chars.get(next_idx) {
+                if next_ch == '्' {
+                    next_idx += 1;
+                    i = next_idx;
+                    continue;
+                }
+                if let Some(matra) = devanagari_matra_ipa(next_ch) {
+                    out.push_str(matra);
+                    next_idx += 1;
+                    i = next_idx;
+                    continue;
+                }
+            }
+
+            // Inherent schwa (a) with standard Hindi word-final schwa deletion on polysyllabic words
+            let at_word_end = next_idx >= len
+                || (next_idx + 1 == len && matches!(chars[next_idx], 'ं' | 'ँ'));
+            let preceded_by_halant = i >= 1 && chars[i - 1] == '्';
+            if !(at_word_end && consonant_count > 1 && !preceded_by_halant) {
+                out.push('ə');
+            }
+            i = next_idx;
+            continue;
+        }
+
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+        } else if ('०'..='९').contains(&ch) {
+            let ascii_digit = char::from_u32(('0' as u32) + (ch as u32 - '०' as u32)).unwrap_or('0');
+            out.push_str(digit_to_english_ipa(ascii_digit));
+        }
+        i += 1;
+    }
+
     if out.is_empty() {
         "ə".to_string()
     } else {

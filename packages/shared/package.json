@@ -1,6 +1,6 @@
 {
   "name": "@astrake/recorder-shared",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "private": true,
   "description": "Shared TypeScript contracts, .fscene v1 Zod schemas, Brand Kit schemas, PolicyGate, and CaptureAdapter interfaces",
   "license": "MIT",

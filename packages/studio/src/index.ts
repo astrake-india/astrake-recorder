@@ -6,6 +6,7 @@ export * from "./brand.js";
 export * from "./frame-step.js";
 export * from "./media.js";
 export * from "./pipeline.js";
+export * from "./publish-pack.js";
 export * from "./qa.js";
 export * from "./review.js";
 export * from "./script.js";

@@ -1,6 +1,7 @@
 pub mod asr;
 pub mod dsp;
 pub mod error;
+pub mod indic_tts;
 pub mod ort_runtime;
 pub mod phonemizer;
 pub mod planner;
@@ -15,6 +16,10 @@ pub use dsp::{
     SpeechWindow, DEFAULT_BGM_DUCK_DB, DEFAULT_TARGET_LUFS, DEFAULT_TRUE_PEAK_CEILING_DB,
 };
 pub use error::AudioError;
+pub use indic_tts::{
+    encode_indic_tokens, parse_sherpa_tokens_file, IndicSynthesisOutput, IndicTtsConfig,
+    IndicVitsOnnxEngine, INDIC_SAMPLE_RATE_HZ,
+};
 pub use ort_runtime::{default_models_dir, resolve_ort_dylib_path};
 pub use phonemizer::{PermissivePhonemizer, PhonemeResult, WordPhonemes, KOKORO_V1_VOCAB_PAIRS};
 pub use planner::{
@@ -88,6 +93,13 @@ mod tests {
         let hi = g2p.phonemize("नया प्रोजेक्ट खोलें", "hi-IN");
         assert_eq!(hi.words.len(), 3);
         assert!(hi.token_ids.len() > 4);
+        assert!(!hi.ipa.contains('ɦ'));
+
+        // Verify Devanagari matra + halant + final schwa deletion produce accurate syllables
+        let namaste = g2p.phonemize("नमस्ते", "hi-IN");
+        assert!(namaste.ipa.contains("nəməsteː"), "got {}", namaste.ipa);
+        let kamal = g2p.phonemize("कमल", "hi-IN");
+        assert!(kamal.ipa.contains("kəməl"), "got {}", kamal.ipa);
     }
 
     #[test]
@@ -543,5 +555,17 @@ mod tests {
             wer * 100.0,
             transcribed.text
         );
+    }
+
+    #[test]
+    fn indic_tokens_parser_preserves_space_and_add_blank() {
+        let tmp = TempDir::new().unwrap();
+        let tok_path = tmp.path().join("tokens.txt");
+        std::fs::write(&tok_path, "  16\nक 169\nा 210\nম 316\n").unwrap();
+        let vocab = parse_sherpa_tokens_file(&tok_path).unwrap();
+        assert_eq!(vocab.get(" "), Some(&16));
+        assert_eq!(vocab.get("क"), Some(&169));
+        let encoded = encode_indic_tokens("का।", &vocab, true);
+        assert_eq!(encoded, vec![0, 169, 0, 210, 0]);
     }
 }

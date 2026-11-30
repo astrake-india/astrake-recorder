@@ -75,6 +75,22 @@ export const KOKORO_VOICE_IDS: readonly string[] = [
 const KOKORO_HF_VOICE_BASE =
   "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices";
 
+export const INDIC_RASA_SUPPORTED_LOCALES = [
+  "hi-IN",
+  "bn-IN",
+  "ta-IN",
+  "te-IN",
+  "mr-IN",
+  "gu-IN",
+  "kn-IN",
+  "ml-IN",
+  "pa-IN",
+  "as-IN",
+  "or-IN",
+  "brx-IN",
+  "mni-IN",
+] as const;
+
 export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
   {
     id: "kokoro-82m-q8",
@@ -217,6 +233,32 @@ export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
         url: "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/tokenizer.json",
         sha256: "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f",
         sizeBytes: 3_761_754,
+      },
+    ],
+  },
+  {
+    id: "indic-rasa-13",
+    name: "AI4Bharat Indic Rasa-13 VITS (13 Indian Languages)",
+    kind: "tts",
+    version: "1.0.0",
+    license: "CC-BY-4.0",
+    runtime: "onnx-cpu",
+    quantization: "fp32",
+    locales: INDIC_RASA_SUPPORTED_LOCALES,
+    description:
+      "Offline CC-BY-4.0 13-language Indic ONNX VITS pack (hi, bn, ta, te, mr, gu, kn, ml, pa, as, or, brx, mni) with Unicode char tokens and zero GPL dependencies.",
+    files: [
+      {
+        relativePath: "model.onnx",
+        url: "https://huggingface.co/MatiasLin/sherpa-onnx-vits-rasa-13/resolve/main/model.onnx",
+        sha256: "4473f8d0b6f738196c1626bbf337cda99b34749b638bb7234c4cb8e1992bf804",
+        sizeBytes: 123_338_635,
+      },
+      {
+        relativePath: "tokens.txt",
+        url: "https://huggingface.co/MatiasLin/sherpa-onnx-vits-rasa-13/resolve/main/tokens.txt",
+        sha256: "32ad56b2533484ccd61f8c783cc32b1f90ae06e65469476548c2f832eb6d3a9c",
+        sizeBytes: 9_556,
       },
     ],
   },

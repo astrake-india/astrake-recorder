@@ -1,15 +1,30 @@
 import {
   DEFAULT_CALM_TRAINING_PACING,
+  EXACT_PACING_PROFILE,
   type FSceneActionEvent,
   type FSceneMouseButton,
   type FScenePointerState,
   type PacingPauseMap,
+  type PacingPresetName,
   type PacingProfile,
   type PacingRule,
+  SNAPPY_PACING_PROFILE,
 } from "@astrake/recorder-shared";
 import type { Page } from "playwright";
 
 export const PACING_PROFILE: PacingProfile = DEFAULT_CALM_TRAINING_PACING;
+export { EXACT_PACING_PROFILE, SNAPPY_PACING_PROFILE, type PacingPresetName };
+
+export function resolvePacingProfile(
+  input?: PacingPresetName | PacingProfile | string,
+): PacingProfile {
+  if (!input) return PACING_PROFILE;
+  if (typeof input === "object") return input;
+  const key = input.trim().toLowerCase();
+  if (key === "snappy") return SNAPPY_PACING_PROFILE;
+  if (key === "exact") return EXACT_PACING_PROFILE;
+  return PACING_PROFILE;
+}
 
 export type PacingActionInput = {
   type: string;
@@ -148,7 +163,7 @@ export function resolvePauseMs(
 ): number {
   if (!action) return profile.pause.click;
 
-  if (action.paceOverride === true && typeof action.pauseAfter === "number") {
+  if (typeof action.pauseAfter === "number" && Number.isFinite(action.pauseAfter)) {
     return Math.max(0, action.pauseAfter);
   }
   if (action.pace && profile.pause[action.pace] != null) {
@@ -183,6 +198,7 @@ export function resolvePauseMs(
     case "navigate":
       return profile.pause.page;
     case "scroll":
+    case "scrollTo":
       return profile.pause.scroll;
     default:
       return profile.pause.click;
@@ -190,19 +206,19 @@ export function resolvePauseMs(
 }
 
 /**
- * Resolves explicit wait duration under Calm Training rules unless paceOverride is true.
+ * Honors explicit numeric wait duration (`action.ms`) verbatim, falling back to pacing rules only when omitted.
  */
 export function resolveWaitMs(
   action: PacingActionInput | undefined,
   profile: PacingProfile = PACING_PROFILE,
 ): number {
-  if (action?.paceOverride === true && typeof action.ms === "number") {
+  if (typeof action?.ms === "number" && Number.isFinite(action.ms)) {
     return Math.max(0, action.ms);
   }
   if (action?.pace && profile.pause[action.pace] != null) {
     return profile.pause[action.pace];
   }
-  return clamp(Number(action?.ms) || profile.pause.intro, 800, profile.pause.closing);
+  return clamp(profile.pause.intro, 800, profile.pause.closing || profile.pause.intro || 800);
 }
 
 /**

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { EventEmitter } from "node:events";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,9 +15,12 @@ import {
   AI_VERSION,
   AiProviderRegistry,
   CURATED_MODEL_MANIFEST,
+  EdgeTtsProvider,
   GeminiTtsProvider,
+  INDIC_RASA_SUPPORTED_LOCALES,
   KOKORO_STARTER_VOICES,
   KOKORO_VOICE_IDS,
+  LocalIndicRasaTtsProvider,
   LocalKokoroTtsProvider,
   ModelManager,
   applyGlossaryOverrides,
@@ -26,10 +30,16 @@ import {
   emitSrt,
   emitVtt,
   emitWordTimingsJson,
+  estimateWordTimings,
+  generateEdgeSecMsGecToken,
   loadLocaleFile,
   loadLocaleFromDir,
+  parseTtsProviderSpec,
+  registerTtsProvider,
   resolveLocalizedCues,
   resolveModelsDir,
+  resolveTtsProvider,
+  unregisterTtsProvider,
   validateTtsLocale,
   writeCaptionArtifacts,
 } from "../dist/index.js";
@@ -371,5 +381,140 @@ describe("@astrake/recorder-ai", () => {
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it("supports indic-rasa-13 offline manifest, EdgeTtsProvider (with mock WS), query params, and custom TtsProvider registration", async () => {
+    const indicPack = CURATED_MODEL_MANIFEST.find((m) => m.id === "indic-rasa-13");
+    assert.ok(indicPack, "expected indic-rasa-13 in CURATED_MODEL_MANIFEST");
+    assert.equal(indicPack.license, "CC-BY-4.0");
+    assert.ok(INDIC_RASA_SUPPORTED_LOCALES.includes("bn-IN"));
+    assert.ok(INDIC_RASA_SUPPORTED_LOCALES.includes("hi-IN"));
+    assert.ok(INDIC_RASA_SUPPORTED_LOCALES.includes("ta-IN"));
+
+    const parsedSpec = parseTtsProviderSpec("edge:en-IN-PrabhatNeural?rate=+8%&pitch=+7Hz");
+    assert.equal(parsedSpec.head, "edge");
+    assert.equal(parsedSpec.voice, "en-IN-PrabhatNeural");
+    assert.deepEqual(parsedSpec.params, { rate: "+8%", pitch: "+7Hz" });
+
+    const edgeResolved = resolveTtsProvider("edge:bn-IN-BashkarNeural?rate=+5%");
+    assert.equal(edgeResolved.kind, "edge");
+    assert.equal(edgeResolved.voice, "bn-IN-BashkarNeural");
+    assert.equal(edgeResolved.params.rate, "+5%");
+    assert.equal(validateTtsLocale(edgeResolved.provider, "bn-IN").supported, true);
+
+    const indicResolved = resolveTtsProvider("indic:12?emotion=4");
+    assert.equal(indicResolved.kind, "indic");
+    assert.equal(indicResolved.voice, "12");
+    assert.equal(validateTtsLocale(indicResolved.provider, "bn-IN").supported, true);
+    assert.ok(indicResolved.provider instanceof LocalIndicRasaTtsProvider);
+
+    // Custom provider factory via scoped option & global registry
+    const makeFakeWav = (durMs = 500) => {
+      const sr = 24000;
+      const samples = Math.round((durMs / 1000) * sr);
+      const buf = new ArrayBuffer(44 + samples * 2);
+      const view = new DataView(buf);
+      const bytes = new Uint8Array(buf);
+      bytes.set([0x52, 0x49, 0x46, 0x46], 0);
+      view.setUint32(4, 36 + samples * 2, true);
+      bytes.set([0x57, 0x41, 0x56, 0x45], 8);
+      bytes.set([0x66, 0x6d, 0x74, 0x20], 12);
+      view.setUint32(16, 16, true);
+      view.setUint16(20, 1, true);
+      view.setUint16(22, 1, true);
+      view.setUint32(24, sr, true);
+      view.setUint32(28, sr * 2, true);
+      view.setUint16(32, 2, true);
+      view.setUint16(34, 16, true);
+      bytes.set([0x64, 0x61, 0x74, 0x61], 36);
+      view.setUint32(40, samples * 2, true);
+      return bytes;
+    };
+
+    const customProvider = {
+      id: "sarvam-mock",
+      name: "Sarvam Mock",
+      isLocal: false,
+      supportedLocales: ["bn-IN", "hi-IN"],
+      async synthesize(req) {
+        const wavBytes = makeFakeWav(400);
+        return {
+          providerId: "sarvam-mock",
+          locale: req.locale,
+          voice: req.voice ?? "default",
+          audio: { wavBytes, sampleRateHz: 24000, channels: 1, durationMs: 400 },
+          wordTimings: estimateWordTimings(req.text, 400),
+          backend: "cloud",
+        };
+      },
+    };
+    registerTtsProvider("sarvam", customProvider);
+    try {
+      const fromReg = resolveTtsProvider("sarvam:anushka?pace=1.1");
+      assert.equal(fromReg.kind, "custom");
+      assert.equal(fromReg.voice, "anushka");
+      assert.equal(fromReg.params.pace, "1.1");
+      assert.equal(fromReg.provider, customProvider);
+    } finally {
+      unregisterTtsProvider("sarvam");
+    }
+
+    // Sec-MS-GEC token format + EdgeTtsProvider end-to-end with mock WebSocket + WordBoundary
+    const token = generateEdgeSecMsGecToken(1_700_000_000_000);
+    assert.match(token, /^[0-9A-F]{64}$/);
+
+    const sentFrames = [];
+    const edgeMock = new EdgeTtsProvider({
+      wsFactory: () => {
+        const emitter = new EventEmitter();
+        setTimeout(() => emitter.emit("open"), 5);
+        return {
+          on(ev, fn) {
+            emitter.on(ev, fn);
+          },
+          send(data) {
+            sentFrames.push(String(data));
+            if (String(data).includes("Path:ssml")) {
+              const metaBody = JSON.stringify({
+                Metadata: [
+                  {
+                    Type: "WordBoundary",
+                    Data: { Offset: 0, Duration: 2_500_000, text: { Text: "Thik" } },
+                  },
+                  {
+                    Type: "WordBoundary",
+                    Data: { Offset: 2_600_000, Duration: 2_400_000, text: { Text: "ache" } },
+                  },
+                ],
+              });
+              emitter.emit(
+                "message",
+                `X-RequestId:1\r\nContent-Type:application/json\r\nPath:audio.metadata\r\n\r\n${metaBody}`,
+                false,
+              );
+              const hdr = Buffer.from("Path:audio\r\nContent-Type:audio/mpeg\r\n", "utf8");
+              const frame = Buffer.alloc(2 + hdr.length + 16);
+              frame.writeUInt16BE(hdr.length, 0);
+              hdr.copy(frame, 2);
+              emitter.emit("message", frame, true);
+              emitter.emit("message", "X-RequestId:1\r\nPath:turn.end\r\n\r\n{}", false);
+            }
+          },
+          close() {},
+        };
+      },
+      decodeAudioToWav: async () => makeFakeWav(500),
+    });
+
+    const edgeOut = await edgeMock.synthesize({
+      text: "ঠিক আছে।",
+      locale: "bn-IN",
+      voice: "bn-IN-BashkarNeural",
+      params: { rate: "+8%", pitch: "+7Hz" },
+    });
+    assert.equal(edgeOut.backend, "cloud");
+    assert.equal(edgeOut.audio.durationMs, 500);
+    assert.equal(edgeOut.wordTimings.length, 2);
+    assert.ok(sentFrames.some((f) => f.includes("rate='+8%'") && f.includes("pitch='+7Hz'")));
   });
 });

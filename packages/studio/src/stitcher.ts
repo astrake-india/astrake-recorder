@@ -23,6 +23,7 @@ export interface StitchBeatInput {
   readonly label?: string;
   readonly minDurationMs?: number;
   readonly stretchPlan?: TimeStretchPlan;
+  readonly disableZoom?: boolean;
 }
 
 export interface StitchedBeatSpan {
@@ -31,6 +32,8 @@ export interface StitchedBeatSpan {
   readonly endMs: number;
   readonly startSec: number;
   readonly endSec: number;
+  readonly rawDurationMs: number;
+  readonly tailHoldMs: number;
 }
 
 export interface StitchFSceneResult {
@@ -173,6 +176,8 @@ export async function stitchFSceneBundles(options: {
     }
 
     const preTailEndMs = Math.max(rawDuration, plan?.stretchedDurationMs ?? 0);
+    const tailHoldMs =
+      beatDuration > preTailEndMs + 40 ? Math.round((beatDuration - preTailEndMs) * 100) / 100 : 0;
     const lastFrame = sortedFrames.at(-1);
     if (lastFrame && beatDuration > preTailEndMs + 40) {
       for (let ts = preTailEndMs + holdStepMs; ts <= beatDuration + 0.5; ts += holdStepMs) {
@@ -234,6 +239,7 @@ export async function stitchFSceneBundles(options: {
         metadata: {
           ...(act.metadata ?? {}),
           actionId: typeof act.metadata?.actionId === "string" ? act.metadata.actionId : act.id,
+          ...(beat.disableZoom ? { zoom: false } : {}),
         },
       });
     }
@@ -306,6 +312,8 @@ export async function stitchFSceneBundles(options: {
       endMs,
       startSec: startMs / 1000,
       endSec: endMs / 1000,
+      rawDurationMs: preTailEndMs,
+      tailHoldMs,
     });
     cursorMs = endMs;
   }

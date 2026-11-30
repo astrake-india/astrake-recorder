@@ -9,12 +9,12 @@ use recorder_audio::{
     parse_ambient_mood, parse_sfx_kind, plan_idle_hold_stretch as audio_plan_idle_hold_stretch,
     synthesize_ambient_bed as audio_synthesize_ambient_bed,
     synthesize_sfx_track as audio_synthesize_sfx_track, write_wav_pcm16, AudioMixConfig,
-    KokoroOnnxEngine, KokoroTtsConfig, MoonshineAsrConfig, MoonshineAsrEngine, NarrationCueAudio,
-    SfxCueInput, SFX_DEFAULT_SAMPLE_RATE_HZ,
+    IndicTtsConfig, IndicVitsOnnxEngine, KokoroOnnxEngine, KokoroTtsConfig, MoonshineAsrConfig,
+    MoonshineAsrEngine, NarrationCueAudio, SfxCueInput, SFX_DEFAULT_SAMPLE_RATE_HZ,
 };
 use recorder_core::brand_kit::BrandKit;
 use recorder_core::fscene::{FSceneBundle, FSceneTimeline};
-use recorder_core::{RenderAspect, RenderSceneConfig, SpringConfig};
+use recorder_core::{IdleHoldMotion, RenderAspect, RenderSceneConfig, SpringConfig};
 use recorder_encode::{
     probe_encoders as encode_probe_encoders, render_and_encode, render_multi_aspect_and_encode,
     verify_media as encode_verify_media, MultiAspectOutputSpec, OutputContainer,
@@ -104,6 +104,7 @@ pub struct RenderSceneJsOptions {
     pub spring_mass: Option<f64>,
     pub max_zoom: Option<f64>,
     pub enable_camera_zoom: Option<bool>,
+    pub idle_hold_motion: Option<String>,
     pub caption_locale: Option<String>,
     pub ffmpeg_path: Option<String>,
     pub preferred_encoder: Option<String>,
@@ -132,6 +133,7 @@ pub struct RenderMultiAspectJsOptions {
     pub spring_mass: Option<f64>,
     pub max_zoom: Option<f64>,
     pub enable_camera_zoom: Option<bool>,
+    pub idle_hold_motion: Option<String>,
     pub caption_locale: Option<String>,
     pub ffmpeg_path: Option<String>,
     pub preferred_encoder: Option<String>,
@@ -443,6 +445,21 @@ fn parse_aspect(aspect: Option<&str>, width: Option<u32>, height: Option<u32>) -
     }
 }
 
+fn parse_idle_hold_motion(raw: Option<&str>) -> Result<Option<IdleHoldMotion>> {
+    match raw {
+        None => Ok(None),
+        Some(v) => match v.trim().to_ascii_lowercase().as_str() {
+            "" => Ok(None),
+            "none" | "off" | "false" => Ok(Some(IdleHoldMotion::None)),
+            "subtle" => Ok(Some(IdleHoldMotion::Subtle)),
+            "ken-burns" | "ken_burns" | "kenburns" => Ok(Some(IdleHoldMotion::KenBurns)),
+            other => Err(Error::from_reason(format!(
+                "Unsupported idleHoldMotion \"{other}\" (expected none, subtle, ken-burns)"
+            ))),
+        },
+    }
+}
+
 fn parse_format(fmt: Option<&str>) -> Result<OutputContainer> {
     match fmt.unwrap_or("mp4-auto").trim().to_ascii_lowercase().as_str() {
         "mp4-h264" | "h264" => Ok(OutputContainer::Mp4H264),
@@ -673,6 +690,9 @@ pub fn render_scene(options: RenderSceneJsOptions) -> Result<AsyncTask<RenderSce
         options.max_zoom,
     );
 
+    let enable_camera_zoom = options.enable_camera_zoom.unwrap_or(true);
+    let idle_hold_motion = parse_idle_hold_motion(options.idle_hold_motion.as_deref())?;
+
     let encode_opts = RenderAndEncodeOptions {
         scene_dir: options.scene_dir,
         output_path: options.output_path,
@@ -682,7 +702,8 @@ pub fn render_scene(options: RenderSceneJsOptions) -> Result<AsyncTask<RenderSce
             fps: options.fps.unwrap_or(60.0),
             brand_kit,
             spring,
-            enable_camera_zoom: options.enable_camera_zoom.unwrap_or(true),
+            enable_camera_zoom,
+            idle_hold_motion,
             caption_locale: options.caption_locale,
         },
         ffmpeg_path: options.ffmpeg_path,
@@ -759,6 +780,8 @@ pub fn render_multi_aspect(
         options.max_zoom,
     );
 
+    let enable_camera_zoom = options.enable_camera_zoom.unwrap_or(true);
+    let idle_hold_motion = parse_idle_hold_motion(options.idle_hold_motion.as_deref())?;
     let default_aspect = specs[0].aspect;
     Ok(AsyncTask::new(RenderMultiAspectTask {
         scene_dir: options.scene_dir,
@@ -768,7 +791,8 @@ pub fn render_multi_aspect(
             fps: options.fps.unwrap_or(60.0),
             brand_kit,
             spring,
-            enable_camera_zoom: options.enable_camera_zoom.unwrap_or(true),
+            enable_camera_zoom,
+            idle_hold_motion,
             caption_locale: options.caption_locale,
         },
         ffmpeg_path: options.ffmpeg_path,
@@ -893,9 +917,130 @@ impl Task for SynthesizeSpeechTask {
     }
 }
 
+#[napi(object)]
+#[derive(Debug, Clone)]
+pub struct SynthesizeIndicSpeechJsOptions {
+    pub text: String,
+    pub speaker_id: Option<i64>,
+    pub emotion_id: Option<i64>,
+    pub speed: Option<f64>,
+    pub output_path: Option<String>,
+    pub models_dir: Option<String>,
+    pub model_path: Option<String>,
+    pub tokens_path: Option<String>,
+    pub ort_dylib_path: Option<String>,
+    pub allow_fallback: Option<bool>,
+}
+
 #[napi]
 pub fn synthesize_speech(options: SynthesizeSpeechJsOptions) -> AsyncTask<SynthesizeSpeechTask> {
     AsyncTask::new(SynthesizeSpeechTask { opts: options })
+}
+
+pub struct SynthesizeIndicSpeechTask {
+    opts: SynthesizeIndicSpeechJsOptions,
+}
+
+#[napi]
+impl Task for SynthesizeIndicSpeechTask {
+    type Output = SynthesizeSpeechOutput;
+    type JsValue = SynthesizeSpeechJsResult;
+
+    fn compute(&mut self) -> Result<Self::Output> {
+        let mut cfg = IndicTtsConfig::default();
+        if let Some(dir) = self.opts.models_dir.as_deref() {
+            let dir_path = PathBuf::from(dir);
+            let base = dir_path.join("indic-rasa-13");
+            cfg.models_dir = Some(dir_path);
+            cfg.model_path = Some(base.join("model.onnx"));
+            cfg.tokens_path = Some(base.join("tokens.txt"));
+        }
+        if let Some(mp) = self.opts.model_path.as_deref() {
+            cfg.model_path = Some(PathBuf::from(mp));
+        }
+        if let Some(tp) = self.opts.tokens_path.as_deref() {
+            cfg.tokens_path = Some(PathBuf::from(tp));
+        }
+        if let Some(ort) = self.opts.ort_dylib_path.as_deref() {
+            cfg.ort_dylib_path = Some(PathBuf::from(ort));
+        }
+        if let Some(sid) = self.opts.speaker_id {
+            cfg.speaker_id = sid;
+        }
+        if let Some(eid) = self.opts.emotion_id {
+            cfg.emotion_id = eid;
+        }
+        if let Some(speed) = self.opts.speed {
+            cfg.speed = speed as f32;
+        }
+        if let Some(allow) = self.opts.allow_fallback {
+            cfg.allow_fallback = allow;
+        }
+
+        let mut engine =
+            IndicVitsOnnxEngine::new(cfg).map_err(|e| Error::from_reason(e.to_string()))?;
+        let out = engine
+            .synthesize(&self.opts.text)
+            .map_err(|e| Error::from_reason(e.to_string()))?;
+
+        let duration_ms = out.audio.duration_ms();
+        let sample_rate_hz = out.audio.sample_rate_hz;
+        let channels = u32::from(out.audio.channels);
+        let wav_bytes =
+            encode_wav_pcm16_bytes(&out.audio).map_err(|e| Error::from_reason(e.to_string()))?;
+
+        if let Some(out_path) = self.opts.output_path.as_deref() {
+            let p = Path::new(out_path);
+            if let Some(parent) = p.parent() {
+                if !parent.as_os_str().is_empty() {
+                    fs::create_dir_all(parent)
+                        .map_err(|e| Error::from_reason(format!("Failed to create dir: {e}")))?;
+                }
+            }
+            fs::write(p, &wav_bytes)
+                .map_err(|e| Error::from_reason(format!("Failed to write WAV: {e}")))?;
+        }
+
+        Ok(SynthesizeSpeechOutput {
+            wav_bytes,
+            sample_rate_hz,
+            channels,
+            duration_ms,
+            output_path: self.opts.output_path.clone(),
+            used_onnx: out.used_onnx,
+            fallback_reason: out.fallback_reason,
+            word_timings: out
+                .word_timings
+                .into_iter()
+                .map(|w| WordTimingJs {
+                    word: w.word,
+                    start_ms: w.start_ms,
+                    end_ms: w.end_ms,
+                    confidence: w.confidence,
+                })
+                .collect(),
+        })
+    }
+
+    fn resolve(&mut self, _env: Env, output: Self::Output) -> Result<Self::JsValue> {
+        Ok(SynthesizeSpeechJsResult {
+            wav_bytes: Buffer::from(output.wav_bytes),
+            sample_rate_hz: output.sample_rate_hz,
+            channels: output.channels,
+            duration_ms: output.duration_ms,
+            output_path: output.output_path,
+            used_onnx: output.used_onnx,
+            fallback_reason: output.fallback_reason,
+            word_timings: output.word_timings,
+        })
+    }
+}
+
+#[napi]
+pub fn synthesize_indic_speech(
+    options: SynthesizeIndicSpeechJsOptions,
+) -> AsyncTask<SynthesizeIndicSpeechTask> {
+    AsyncTask::new(SynthesizeIndicSpeechTask { opts: options })
 }
 
 pub struct AlignCaptionsTask {
