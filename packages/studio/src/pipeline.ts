@@ -12,6 +12,7 @@ import {
 } from "@astrake/recorder-ai";
 import {
   type WebRecorderAction,
+  createBrowserWorkerClient,
   readFSceneBundle,
   recordWebSession,
   writeFSceneBundle,
@@ -176,18 +177,32 @@ async function renderCaptureBeat(options: {
       ];
     }
     const { width, height } = aspectToDimensions(options.aspect);
-    await recordWebSession(
-      {
-        url: v.url,
-        outputDir: options.outSceneDir,
-        width,
-        height,
-        strict: false,
-        captureAudio: Boolean(v.captureAudio),
-        ffmpegPath: options.ffmpegPath,
-      },
-      actions,
-    );
+    const startOptions = {
+      url: v.url,
+      outputDir: options.outSceneDir,
+      width,
+      height,
+      strict: false,
+      captureAudio: Boolean(v.captureAudio),
+      ffmpegPath: options.ffmpegPath,
+    };
+    if (shouldDelegatePlaywrightToNode()) {
+      const worker = await createBrowserWorkerClient({
+        headless: true,
+        deviceScaleFactor: 1,
+      });
+      try {
+        const started = await worker.startRecording(startOptions);
+        if (actions.length > 0) {
+          await worker.interact(started.sessionId, actions);
+        }
+        await worker.stopRecording(started.sessionId);
+      } finally {
+        await worker.close().catch(() => {});
+      }
+    } else {
+      await recordWebSession(startOptions, actions);
+    }
     return options.outSceneDir;
   }
 

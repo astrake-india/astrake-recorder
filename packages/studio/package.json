@@ -19,7 +19,7 @@
     "build": "tsup src/index.ts --format esm,cjs --dts --shims --clean",
     "typecheck": "tsc --noEmit",
     "lint": "biome check src test",
-    "test": "bun test --timeout 180000 && node --test test/*.test.mjs"
+    "test": "bun test --timeout 300000 && node --test test/*.test.mjs"
   },
   "dependencies": {
     "@astrake/recorder-ai": "workspace:*",
