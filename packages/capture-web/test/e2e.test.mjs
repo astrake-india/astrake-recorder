@@ -11,12 +11,7 @@ import {
   parseFSceneTimeline,
 } from "@astrake/recorder-shared";
 import { startDemoAppServer } from "../../../fixtures/demo-app/dist/index.js";
-import {
-  buildZoomChains,
-  createBrowserWorkerClient,
-  readFSceneBundle,
-  recordWebSession,
-} from "../dist/index.js";
+import { buildZoomChains, createBrowserWorkerClient, readFSceneBundle } from "../dist/index.js";
 
 describe("@astrake/recorder-capture-web real Playwright E2E", () => {
   let demoApp;
@@ -259,25 +254,24 @@ describe("@astrake/recorder-capture-web real Playwright E2E", () => {
     const url = `http://127.0.0.1:${addr.port}/`;
 
     try {
-      const stopped = await recordWebSession(
+      const started = await worker.startRecording({
+        url,
+        outputDir: tmpRoot,
+        filename: "audio-capture",
+        captureAudio: true,
+        strict: true,
+      });
+      await worker.interact(started.sessionId, [
         {
-          url,
-          outputDir: tmpRoot,
-          filename: "audio-capture",
-          captureAudio: true,
-          strict: true,
+          id: "play-btn",
+          type: "click",
+          selector: "#play-btn",
+          paceOverride: true,
+          pauseAfter: 100,
         },
-        [
-          {
-            id: "play-btn",
-            type: "click",
-            selector: "#play-btn",
-            paceOverride: true,
-            pauseAfter: 100,
-          },
-          { type: "waitForAudioIdle", timeout: 5000 },
-        ],
-      );
+        { type: "waitForAudioIdle", timeout: 5000 },
+      ]);
+      const stopped = await worker.stopRecording(started.sessionId);
 
       assert.ok(
         stopped.timeline.actionEvents.some((a) => a.id === "play-btn"),
