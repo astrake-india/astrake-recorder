@@ -16,13 +16,22 @@ import {
   stopRecording,
 } from "../recorder.js";
 
-const browsers = new Map<number, Browser>();
+const browsers = new Map<string, Browser>();
 
-async function getBrowser(dpr = 1, headless = process.env.HEADLESS !== "false"): Promise<Browser> {
-  const key = Number(dpr) > 1 ? Number(dpr) : 1;
+async function getBrowser(
+  dpr = 1,
+  headless = process.env.HEADLESS !== "false",
+  captureAudio = false,
+): Promise<Browser> {
+  const dprVal = Number(dpr) > 1 ? Number(dpr) : 1;
+  const key = `${dprVal}:${captureAudio ? 1 : 0}`;
   let browser = browsers.get(key);
   if (!browser || !browser.isConnected()) {
-    browser = await launchRecorderBrowser({ headless, deviceScaleFactor: key });
+    browser = await launchRecorderBrowser({
+      headless,
+      deviceScaleFactor: dprVal,
+      captureAudio,
+    });
     browsers.set(key, browser);
   }
   return browser;
@@ -82,7 +91,7 @@ rl.on("line", (line) => {
           typeof startParams.headless === "boolean"
             ? startParams.headless
             : process.env.HEADLESS !== "false";
-        const browser = await getBrowser(dpr, headless);
+        const browser = await getBrowser(dpr, headless, Boolean(startParams.captureAudio));
         const res = await startRecording({ ...startParams, browser });
         reply(id, res);
         return;

@@ -45,6 +45,7 @@ export interface SynthesizeRequest {
   readonly voice?: string;
   readonly speed?: number;
   readonly outputPath?: string;
+  readonly pronunciationOverrides?: Record<string, string>;
 }
 
 export interface SynthesizeResult {

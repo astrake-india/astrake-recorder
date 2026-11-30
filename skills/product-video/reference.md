@@ -13,8 +13,11 @@ npx astrake-recorder studio preview ./my-video
 npx astrake-recorder studio render ./my-video --draft
 npx astrake-recorder studio render ./my-video --emit sop,interactive,scorm
 
-# Run 10-check automated QA gate + export contact.jpg & opening.jpg
+# Run 11-check automated QA gate + export contact.jpg & opening.jpg
 npx astrake-recorder qa ./my-video
+
+# Pull local ONNX models (+ optional extra Kokoro HF voices out of 55)
+npx astrake-recorder models pull kokoro-82m-q8 moonshine-base-en --voice am_adam,bf_alice
 
 # Interactive frame-pinned browser review UI (work/feedback.md)
 npx astrake-recorder review ./my-video --port 8791
@@ -33,7 +36,7 @@ npx astrake-recorder media clip <local|url> ./my-video/media/demo.mp4 --start 2 
 - `studio_init` — scaffold `script.md` and `brand.json`
 - `studio_preview` — capture 8-frame tiled `work/preview/contact.jpg`
 - `studio_render` — render unified `.fscene` timeline + audio/SFX + deliverables
-- `studio_qa` — run all 10 automated checks + contact sheets
+- `studio_qa` — run all 11 automated checks + contact sheets
 - `studio_media` — normalize images/clips and record provenance in `work/media-sources.json`
 - `synthesize_sfx` — generate procedural stereo WAV cues (`click`, `pop`, `tick`, `whoosh`, `zoom`, `impact`, `chime`, `riser`) or ambient synth beds (`clean`, `warm`, `pulse`, `minimal`)
 - Live software tools: `record_page`, `interact_page`, `stop_recording`, `import_playwright_trace`, `render_studio`, `narrate_scene`, `emit_artifacts`, `doctor`
@@ -48,12 +51,27 @@ npx astrake-recorder media clip <local|url> ./my-video/media/demo.mp4 --start 2 
 - `Audience:` `general` | `eli5` | `technical`
 - `Brand:` `studio-dark` | `studio-light` | `editorial-paper` | `product-blueprint` | `<path/to/brand.json>`
 - `Voice:` `kokoro[:voice]` | `gemini[:voice]` | `elevenlabs[:voiceId]` | `openai[:voice]` | `none`
+- `Voices:` `narrator=kokoro:af_heart, operator=kokoro:am_michael, app=kokoro:bf_emma`
+- `Locale:` `en-US` | `en-GB` | `en-IN` | ... (`Allow locale fallback: true` or `--allow-locale-fallback`)
 - `Music:` `synth:clean` | `synth:warm` | `synth:pulse` | `synth:minimal` | `<audio_path>` | `none`
 - `Sound effects:` `on` | `off`
 - `Captions:` `auto` | `on` | `off`
 
+### Multi-Speaker & Action-Anchored `## Narration`
+```markdown
+## Narration
+- s01: Opening hook line rendered in the narrator voice.
+- s02@0.5s [narrator]: Timed offset inside scene s02.
+- s02@action:play-btn+0.2s [operator]: Anchored to action id "play-btn" in actions.json.
+- s02@after [app]: Follows the previous turn cleanly with a >=250ms non-overlapping gap.
+
+## Pronunciation
+- Astrake -> ass-trayk
+- GSTIN -> G S T I N
+```
+
 ### Visual Directives (`## Scenes`)
-- `capture: ./session.fscene` or `capture: trace=./trace.zip` or `capture: url=https://app.example.com ; actions=actions.json`
+- `capture: ./session.fscene` or `capture: trace=./trace.zip` or `capture: url=https://app.example.com ; actions=actions.json ; audio=true` (`waitForAudioIdle` + Web Audio / `speechSynthesis` capture)
 - `stage: graphics/custom.html ; Custom Label`
 - `media: media/product.png ; Caption ; Credit`
 - `hook: Headline ; Subtext ; BADGE`

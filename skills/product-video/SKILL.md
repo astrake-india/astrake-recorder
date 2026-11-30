@@ -1,6 +1,6 @@
 ---
 name: product-video
-description: "Turn any product, app, codebase, URL, or brief into a studio-grade software demo, guided walkthrough, presentation, showcase, or launch ad powered by @astrake/recorder. Supports live Playwright/desktop/mobile captures blended with deterministic motion-graphics stages, procedural Rust SFX, local/cloud voiceover, automated 10-check QA, frame-pinned browser review, and optional SOP/interactive/SCORM exports."
+description: "Turn any product, app, codebase, URL, or brief into a studio-grade software demo, guided walkthrough, presentation, showcase, or launch ad powered by @astrake/recorder. Supports live Playwright/desktop/mobile captures (with browser Web Audio & speechSynthesis interception), deterministic motion-graphics stages, multi-speaker choreography, procedural Rust SFX, local Kokoro/Moonshine ONNX or cloud voiceover, automated 11-check QA, frame-pinned browser review, and optional SOP/interactive/SCORM exports."
 ---
 
 # `/product-video` Studio Skill
@@ -19,12 +19,14 @@ Full CLI/MCP reference, `script.md` syntax, built-in beats, `AstrakeStage` JS AP
 
 ## 1. Check Toolchain & Choose Mode
 
-Before starting, verify `@astrake/recorder` (`astrake-recorder doctor` CLI or `doctor` MCP tool) is available. If local voiceover (`kokoro`) is requested, run `astrake-recorder models verify` (or `models pull kokoro-82m-q8 moonshine-base-en` if missing).
+Before starting, verify `@astrake/recorder` (`astrake-recorder doctor` CLI or `doctor` MCP tool) is available. If local voiceover (`kokoro`) is requested, run `astrake-recorder models verify` (or `models pull kokoro-82m-q8 moonshine-base-en` if missing; pull additional voices with `--voice <id>`).
 
-If the user has already specified the video type, aspect, or style, initialize immediately. Otherwise confirm:
+If the user has already specified all options, initialize immediately. Otherwise confirm upfront:
 - **Mode:** `demo`, `walkthrough`, `presentation`, `showcase`, or `ad`
 - **Aspect:** `16:9` (default), `9:16` (vertical reels/ads), or `1:1` (social)
 - **Captions:** `auto` (on when voiced, off when unvoiced) or `off`
+- **Voiceover Language / Accent & Provider:** `kokoro:<voice>` runs locally offline (`en-US`, `en-GB`, `hi-IN`, `es-ES`, `fr-FR`, `ja-JP`, `pt-BR`, `zh-CN`, `it-IT`), whereas accents such as `en-IN` (Indian English) or secondary languages fail fast on Kokoro and should use `gemini:Kore`, `elevenlabs:<voiceId>`, or `openai:alloy` (or explicit `--allow-locale-fallback`). Add custom lexicon overrides under `## Pronunciation` (`- BrandName -> spoken-spelling`).
+- **App Audio Choreography:** For software that speaks or plays UI sound, enable `capture: ... ; audio=true` in `## Scenes`, assign `Voices: narrator=..., operator=..., app=...` in headers, and anchor non-overlapping speaker turns with `@action:<id>` / `@after` in `## Narration`.
 
 Initialize the project folder with:
 ```bash
@@ -67,12 +69,12 @@ Strict editorial craft rules:
    ```
    Inspect `work/preview/contact.jpg` to verify typography framing, caption clearance, dark/light contrast, and brand styling *before* spending full render time.
 
-2. **Draft Render + 10-Check Automated QA:**
+2. **Draft Render + 11-Check Automated QA:**
    ```bash
    npx astrake-recorder studio render ./my-product-video --draft
    npx astrake-recorder qa ./my-product-video
    ```
-   Verify **`10/10` PASS** in `work/qa/report.md` (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`). Open `work/qa/contact.jpg` and `work/qa/opening.jpg` to catch slide-like static frames, contrast drops, or clipped UI before sharing with the user.
+   Verify **`11/11` PASS** in `work/qa/report.md` (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`, `narration_overlap`). Open `work/qa/contact.jpg` and `work/qa/opening.jpg` to catch slide-like static frames, contrast drops, or clipped UI before sharing with the user.
 
 3. **Frame-Pinned Browser Review Loop:**
    Start the local review UI in the background and share its URL with the user:

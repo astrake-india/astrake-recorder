@@ -159,7 +159,7 @@ export function formatCliUsage(): string {
     "  emit <sceneDir>                  Emit SOP guides, interactive HTML, SCORM zip, or Video Suite",
     "  studio <init|preview|render> ... Multi-dimensional product video studio workflow",
     "  media <image|clip> <src> <out>   Normalize images/clips with attribution tracking",
-    "  qa <projectDir> [videoPath]      Run 10-check automated QA gate & export contact sheets",
+    "  qa <projectDir> [videoPath]      Run 11-check automated QA gate & export contact sheets",
     "  review <projectDir> [videoPath]  Start frame-pinned browser review UI (--poll / --ack)",
     "  models <action> [ids]            Manage local ONNX models (pull | verify | list | clean)",
     "  mcp                              Start the stdio MCP server (astrake-recorder)",
@@ -503,16 +503,39 @@ async function handleModels(parsed: ParsedArgs, io: CliIo): Promise<number> {
   }
 
   if (action === "pull") {
-    const res = await manager.pullModels(ids.length > 0 ? ids : undefined, {
-      force: getBoolFlag(parsed.flags, "force"),
-      verifyChecksum: !getBoolFlag(parsed.flags, "no-verify"),
-    });
+    const requestedVoices = getStringListFlag(parsed.flags, "voice");
+    const force = getBoolFlag(parsed.flags, "force");
+    const verifyChecksum = !getBoolFlag(parsed.flags, "no-verify");
+
+    const res =
+      ids.length > 0 || requestedVoices.length === 0
+        ? await manager.pullModels(ids.length > 0 ? ids : undefined, {
+            force,
+            verifyChecksum,
+          })
+        : {
+            modelsDir: manager.modelsDir,
+            pulledPacks: [] as string[],
+            skippedPacks: [] as string[],
+            downloadedBytes: 0,
+          };
+
+    const voiceResults = [];
+    for (const v of requestedVoices) {
+      voiceResults.push(await manager.pullKokoroVoice(v, { force, verifyChecksum }));
+    }
+
     if (asJson) {
-      writeOut(io, JSON.stringify(res, null, 2));
+      writeOut(io, JSON.stringify({ ...res, voices: voiceResults }, null, 2));
     } else {
+      const voiceBytes = voiceResults.reduce((sum, vr) => sum + vr.downloadedBytes, 0);
+      const voiceNote =
+        voiceResults.length > 0
+          ? `; voices=[${voiceResults.map((v) => `${v.voiceId}:${v.cached ? "cached" : "downloaded"}`).join(", ")}]`
+          : "";
       writeOut(
         io,
-        `Pulled [${res.pulledPacks.join(", ")}] (skipped: ${res.skippedPacks.length}, bytes: ${res.downloadedBytes})`,
+        `Pulled [${res.pulledPacks.join(", ")}] (skipped: ${res.skippedPacks.length}, bytes: ${res.downloadedBytes + voiceBytes}${voiceNote})`,
       );
     }
     return 0;
@@ -590,6 +613,7 @@ async function handleStudio(parsed: ParsedArgs, io: CliIo): Promise<number> {
     draft: getBoolFlag(parsed.flags, "draft"),
     noVoice: getBoolFlag(parsed.flags, "no-voice"),
     noCaptions: getBoolFlag(parsed.flags, "no-captions"),
+    allowLocaleFallback: getBoolFlag(parsed.flags, "allow-locale-fallback"),
     ffmpegPath: getStringFlag(parsed.flags, "ffmpeg"),
     emitFormats: emitList.length > 0 ? emitList : undefined,
   });

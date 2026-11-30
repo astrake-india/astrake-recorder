@@ -4,9 +4,11 @@ import path from "node:path";
 import { promisify } from "node:util";
 import {
   LocalMoonshineAsrProvider,
+  type ResolvedTtsProvider,
   type SynthesizeResult,
   buildCaptionSegmentsFromWordTimings,
   resolveTtsProvider,
+  validateTtsLocale,
 } from "@astrake/recorder-ai";
 import {
   type WebRecorderAction,
@@ -41,11 +43,24 @@ import { type StitchBeatInput, stitchFSceneBundles } from "./stitcher.js";
 import type {
   StudioAspect,
   StudioBrandTheme,
+  StudioNarrationTurn,
   StudioPreviewResult,
   StudioProjectSpec,
   StudioRenderResult,
   StudioSceneSpec,
 } from "./types.js";
+
+const MIN_SPEECH_GAP_MS = 250;
+
+const SPEAKER_COLOR_MAP: Record<string, string> = {
+  narrator: "#38BDF8",
+  operator: "#10B981",
+  app: "#F59E0B",
+};
+
+function resolveSpeakerColor(speaker: string): string {
+  return SPEAKER_COLOR_MAP[speaker.toLowerCase()] ?? "#A78BFA";
+}
 
 const execFileAsync = promisify(execFile);
 
@@ -64,6 +79,7 @@ export interface StudioRenderOptions {
   readonly draft?: boolean;
   readonly noVoice?: boolean;
   readonly noCaptions?: boolean;
+  readonly allowLocaleFallback?: boolean;
   readonly syncScript?: boolean;
   readonly ffmpegPath?: string;
   readonly emitFormats?: ReadonlyArray<"sop" | "interactive" | "scorm">;
@@ -125,6 +141,7 @@ async function renderCaptureBeat(options: {
   readonly outSceneDir: string;
   readonly durationSec: number;
   readonly aspect: StudioAspect;
+  readonly ffmpegPath?: string;
 }): Promise<string> {
   const v = options.scene.visual;
   if (v.source) {
@@ -166,6 +183,8 @@ async function renderCaptureBeat(options: {
         width,
         height,
         strict: false,
+        captureAudio: Boolean(v.captureAudio),
+        ffmpegPath: options.ffmpegPath,
       },
       actions,
     );
@@ -284,35 +303,84 @@ export async function renderStudioProject(
   fs.mkdirSync(audioDir, { recursive: true });
   fs.mkdirSync(beatsDir, { recursive: true });
 
-  // 1. Voiceover synthesis & alignment per scene
-  const ttsResolved = options.noVoice
-    ? { kind: "none" as const, provider: null }
-    : resolveTtsProvider(spec.voice, {
-        nativeBridge: createNativeAiBridge(),
-        allowOfflineFallback: true,
-      });
+  const nativeAiBridge = createNativeAiBridge();
+  const allowLocaleFallback = options.allowLocaleFallback ?? spec.allowLocaleFallback;
+
+  // 1. Resolve per-role TTS providers, validate locale support up front, & synthesize explicit turns
+  const roleVoiceSpecs: Record<string, string> = {
+    narrator: spec.voice,
+    ...spec.voices,
+  };
+  const resolvedVoiceCache = new Map<string, ResolvedTtsProvider>();
+  const getVoiceForRole = (speaker: string): ResolvedTtsProvider => {
+    const role = speaker.toLowerCase();
+    const cached = resolvedVoiceCache.get(role);
+    if (cached) return cached;
+    const rawSpec = roleVoiceSpecs[role] ?? roleVoiceSpecs.narrator ?? "none";
+    const resolved = options.noVoice
+      ? { kind: "none" as const, provider: null }
+      : resolveTtsProvider(rawSpec, {
+          nativeBridge: nativeAiBridge,
+          allowOfflineFallback: true,
+        });
+    if (resolved.provider) {
+      validateTtsLocale(resolved.provider, spec.locale, { allowFallback: allowLocaleFallback });
+    }
+    resolvedVoiceCache.set(role, resolved);
+    return resolved;
+  };
+
+  if (!options.noVoice) {
+    // Always validate narrator + any declared Voices: roles before spending render time
+    for (const role of Object.keys(roleVoiceSpecs)) {
+      getVoiceForRole(role);
+    }
+    for (const scene of spec.scenes) {
+      for (const turn of scene.turns) {
+        getVoiceForRole(turn.speaker);
+      }
+    }
+  }
 
   const asrProvider = new LocalMoonshineAsrProvider({
-    nativeBridge: createNativeAiBridge(),
+    nativeBridge: nativeAiBridge,
     allowOfflineFallback: true,
   });
 
-  const sceneSynthesis = new Map<
-    string,
-    { result: SynthesizeResult; words: FSceneWordTiming[]; durationMs: number; wavPath: string }
-  >();
+  interface SynthesizedTurn {
+    readonly id: string;
+    readonly sceneId: string;
+    readonly speaker: string;
+    readonly anchorKind: StudioNarrationTurn["anchorKind"];
+    readonly offsetSec: number;
+    readonly actionId?: string;
+    readonly text: string;
+    readonly voice: string;
+    readonly result: SynthesizeResult;
+    readonly words: FSceneWordTiming[];
+    readonly durationMs: number;
+    readonly wavPath: string;
+  }
 
-  for (const scene of spec.scenes) {
-    const cleanText = applyCaptionFixes(scene.narrationText, spec.captionFixes).trim();
-    if (!ttsResolved.provider || !cleanText) continue;
+  const sceneTurns = new Map<string, SynthesizedTurn[]>();
 
-    const wavPath = path.join(audioDir, `voice-${scene.id}.wav`);
+  const synthesizeTurn = async (
+    turn: StudioNarrationTurn,
+    localeOverride?: string,
+  ): Promise<SynthesizedTurn | null> => {
+    const ttsResolved = getVoiceForRole(turn.speaker);
+    const cleanText = applyCaptionFixes(turn.text, spec.captionFixes).trim();
+    if (!ttsResolved.provider || !cleanText) return null;
+
+    const targetLocale = localeOverride || spec.locale;
+    const wavPath = path.join(audioDir, `voice-${turn.id}.wav`);
     const synth = await ttsResolved.provider.synthesize({
       text: cleanText,
-      locale: spec.locale,
+      locale: targetLocale,
       voice: ttsResolved.voice,
       speed: spec.voiceSpeed,
       outputPath: wavPath,
+      pronunciationOverrides: spec.pronunciations,
     });
 
     let words = synth.wordTimings;
@@ -320,43 +388,52 @@ export async function renderStudioProject(
       words = await asrProvider.alignWords({
         wavBytes: synth.audio.wavBytes,
         referenceText: cleanText,
-        locale: spec.locale,
+        locale: targetLocale,
       });
     }
-    sceneSynthesis.set(scene.id, {
+    return {
+      id: turn.id,
+      sceneId: turn.sceneId,
+      speaker: turn.speaker,
+      anchorKind: turn.anchorKind,
+      offsetSec: turn.offsetSec,
+      actionId: turn.actionId,
+      text: cleanText,
+      voice: ttsResolved.voice ?? "default",
       result: synth,
       words,
       durationMs: synth.audio.durationMs,
       wavPath,
-    });
-  }
-
-  // 2. Determine timeline spans per scene & materialize each beat as .fscene
-  const beatDurationsSec = new Map<string, number>();
-  const computedSpans: Array<{ id: string; startSec: number; endSec: number }> = [];
-  let spanCursorSec = 0;
+    };
+  };
 
   for (const scene of spec.scenes) {
-    const synth = sceneSynthesis.get(scene.id);
-    const explicitDur =
-      scene.startSec !== null && scene.endSec !== null
-        ? Math.max(0.5, scene.endSec - scene.startSec)
-        : undefined;
-    const minSpeechDur = synth ? synth.durationMs / 1000 + 0.55 : 0;
-    const durSec = Math.max(explicitDur ?? scene.autoDurationSec ?? 3.2, minSpeechDur, 1.0);
-    beatDurationsSec.set(scene.id, durSec);
-    computedSpans.push({
-      id: scene.id,
-      startSec: spanCursorSec,
-      endSec: spanCursorSec + durSec,
-    });
-    spanCursorSec += durSec;
+    const turnsToSynth: StudioNarrationTurn[] =
+      scene.turns.length > 0
+        ? scene.turns
+        : scene.narrationText.trim()
+          ? [
+              {
+                id: `${scene.id}-t1`,
+                sceneId: scene.id,
+                speaker: "narrator",
+                anchorKind: "scene",
+                offsetSec: 0,
+                text: scene.narrationText,
+              },
+            ]
+          : [];
+    const list: SynthesizedTurn[] = [];
+    for (const turn of turnsToSynth) {
+      const synth = await synthesizeTurn(turn);
+      if (synth) list.push(synth);
+    }
+    if (list.length > 0) {
+      sceneTurns.set(scene.id, list);
+    }
   }
 
-  if (options.syncScript !== false) {
-    syncSceneTimingsToScript(path.join(projectDir, "script.md"), computedSpans);
-  }
-
+  // 2. Materialize all beats first (capture beats at natural cadence, stage beats sized for turns)
   const stitchInputs: StitchBeatInput[] = [];
   const allAuditErrors: string[] = [];
   let hasCaptureBeat = false;
@@ -366,28 +443,115 @@ export async function renderStudioProject(
       ? await chromium.launch(resolveStudioChromiumLaunchOptions())
       : undefined;
 
+  const probe = spec.scenes.some((s) => s.visual.kind === "capture" && s.visual.captureAudio)
+    ? await probeEncoders({ ffmpegPath: options.ffmpegPath })
+    : undefined;
+
   try {
     for (const scene of spec.scenes) {
-      const durSec = beatDurationsSec.get(scene.id) ?? 3.0;
+      const explicitDur =
+        scene.startSec !== null && scene.endSec !== null
+          ? Math.max(0.5, scene.endSec - scene.startSec)
+          : undefined;
+      const turns = sceneTurns.get(scene.id) ?? [];
+      const speechBudgetSec =
+        turns.length > 0
+          ? (turns.reduce((acc, t) => acc + t.durationMs, 0) +
+              (turns.length - 1) * MIN_SPEECH_GAP_MS +
+              550) /
+            1000
+          : 0;
+      const stageDurSec = Math.max(
+        explicitDur ?? scene.autoDurationSec ?? 3.2,
+        speechBudgetSec,
+        1.0,
+      );
       const beatDir = path.join(beatsDir, `${scene.id}.fscene`);
 
       let resolvedBeatDir: string;
+      let beatMinDurationMs: number | undefined;
       if (scene.visual.kind === "capture") {
         hasCaptureBeat = true;
         resolvedBeatDir = await renderCaptureBeat({
           projectDir,
           scene,
           outSceneDir: beatDir,
-          durationSec: durSec,
+          durationSec: stageDurSec,
           aspect,
+          ffmpegPath: probe?.ffmpegPath ?? options.ffmpegPath,
         });
+
+        const rawBundle = await readFSceneBundle(resolvedBeatDir);
+        const currentTurns = sceneTurns.get(scene.id) ?? [];
+        const hasExplicitAppTurn = currentTurns.some((t) => t.speaker === "app");
+        if (!hasExplicitAppTurn && !options.noVoice) {
+          const appSpeechActs = rawBundle.timeline.actionEvents.filter(
+            (a) => a.metadata?.originalActionType === "app-speech",
+          );
+          if (appSpeechActs.length > 0) {
+            const addedTurns: SynthesizedTurn[] = [...currentTurns];
+            for (let i = 0; i < appSpeechActs.length; i++) {
+              const ev = appSpeechActs[i];
+              const spokenText =
+                (typeof ev?.metadata?.text === "string" ? ev.metadata.text : ev?.label) ?? "";
+              if (!ev || !spokenText.trim()) continue;
+              const lang =
+                typeof ev.metadata?.lang === "string" && ev.metadata.lang
+                  ? ev.metadata.lang
+                  : spec.locale;
+              const synthApp = await synthesizeTurn(
+                {
+                  id: `${scene.id}-app-${i + 1}`,
+                  sceneId: scene.id,
+                  speaker: "app",
+                  anchorKind: "offset",
+                  offsetSec: ev.timestampMs / 1000,
+                  text: spokenText,
+                },
+                lang,
+              );
+              if (synthApp) addedTurns.push(synthApp);
+            }
+            sceneTurns.set(scene.id, addedTurns);
+          }
+        }
+
+        // Compute required duration across all turns anchored on this capture beat
+        const finalSceneTurns = sceneTurns.get(scene.id) ?? [];
+        if (finalSceneTurns.length > 0) {
+          let cursorMs = -MIN_SPEECH_GAP_MS;
+          for (const turn of finalSceneTurns) {
+            let desiredMs = 150;
+            if (turn.anchorKind === "offset") {
+              desiredMs = Math.max(0, turn.offsetSec * 1000);
+            } else if (turn.anchorKind === "action" && turn.actionId) {
+              const act = rawBundle.timeline.actionEvents.find(
+                (a) => a.id === turn.actionId || a.metadata?.actionId === turn.actionId,
+              );
+              desiredMs = act ? Math.max(0, act.timestampMs + turn.offsetSec * 1000) : 150;
+            } else if (turn.anchorKind === "after") {
+              desiredMs = Math.max(
+                150,
+                cursorMs + MIN_SPEECH_GAP_MS + Math.max(0, turn.offsetSec * 1000),
+              );
+            }
+            const actualStart = Math.max(desiredMs, cursorMs + MIN_SPEECH_GAP_MS);
+            cursorMs = actualStart + turn.durationMs;
+          }
+          const requiredMs = Math.max(rawBundle.manifest.durationMs, cursorMs + 350);
+          if (requiredMs > rawBundle.manifest.durationMs) {
+            beatMinDurationMs = Math.max(requiredMs, (explicitDur ?? 0) * 1000);
+          }
+        } else if (explicitDur) {
+          beatMinDurationMs = Math.max(rawBundle.manifest.durationMs, explicitDur * 1000);
+        }
       } else {
         const stageRes = await renderStageToFScene({
           projectDir,
           scene,
           brand,
           aspect,
-          durationSec: durSec,
+          durationSec: stageDurSec,
           fps,
           outSceneDir: beatDir,
           browser: sharedBrowser,
@@ -400,6 +564,7 @@ export async function renderStudioProject(
         id: scene.id,
         sceneDir: resolvedBeatDir,
         label: scene.visual.headline ?? scene.note ?? scene.id,
+        minDurationMs: beatMinDurationMs,
       });
     }
   } finally {
@@ -412,9 +577,9 @@ export async function renderStudioProject(
     "utf8",
   );
 
-  // 3. Stitch into work/master.fscene and inject aligned captions/narration cues
+  // 3. Stitch into work/master.fscene & schedule collision-free multi-speaker audio
   const masterSceneDir = path.join(workDir, "master.fscene");
-  const stitched = await stitchFSceneBundles({
+  let stitched = await stitchFSceneBundles({
     beats: stitchInputs,
     outSceneDir: masterSceneDir,
     sessionId: spec.slug,
@@ -422,35 +587,175 @@ export async function renderStudioProject(
     fps,
   });
 
-  const masterBundle = await readFSceneBundle(masterSceneDir);
+  let masterBundle = await readFSceneBundle(masterSceneDir);
+
+  interface ScheduledTurn {
+    readonly turn: SynthesizedTurn;
+    readonly actualStartMs: number;
+    readonly actualEndMs: number;
+  }
+
+  const scheduleAllTurns = (
+    spans: typeof stitched.spans,
+    actionEvents: typeof masterBundle.timeline.actionEvents,
+  ): ScheduledTurn[] => {
+    const rawItems: Array<{ turn: SynthesizedTurn; sceneIdx: number; desiredStartMs: number }> = [];
+    for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+      const span = spans[sIdx];
+      if (!span) continue;
+      const turns = sceneTurns.get(span.id) ?? [];
+      let prevEndInSceneMs = span.startMs;
+      for (const turn of turns) {
+        let desiredStartMs = span.startMs + 150;
+        if (turn.anchorKind === "offset") {
+          desiredStartMs = span.startMs + Math.max(0, turn.offsetSec * 1000);
+        } else if (turn.anchorKind === "action" && turn.actionId) {
+          const matchAct = actionEvents.find(
+            (a) =>
+              a.id === `${span.id}-${turn.actionId}` ||
+              (a.metadata?.actionId === turn.actionId &&
+                a.timestampMs >= span.startMs - 1 &&
+                a.timestampMs <= span.endMs + 1),
+          );
+          desiredStartMs = matchAct
+            ? Math.max(span.startMs, matchAct.timestampMs + turn.offsetSec * 1000)
+            : span.startMs + 150;
+        } else if (turn.anchorKind === "after") {
+          desiredStartMs =
+            prevEndInSceneMs + MIN_SPEECH_GAP_MS + Math.max(0, turn.offsetSec * 1000);
+        }
+        prevEndInSceneMs = desiredStartMs + turn.durationMs;
+        rawItems.push({ turn, sceneIdx: sIdx, desiredStartMs });
+      }
+    }
+
+    rawItems.sort((a, b) => a.desiredStartMs - b.desiredStartMs || a.sceneIdx - b.sceneIdx);
+
+    const out: ScheduledTurn[] = [];
+    let lastEndMs = -MIN_SPEECH_GAP_MS;
+    for (const item of rawItems) {
+      const actualStartMs = Math.max(
+        0,
+        Math.round(Math.max(item.desiredStartMs, lastEndMs + MIN_SPEECH_GAP_MS)),
+      );
+      const actualEndMs = Math.round((actualStartMs + item.turn.durationMs) * 100) / 100;
+      lastEndMs = actualEndMs;
+      out.push({ turn: item.turn, actualStartMs, actualEndMs });
+    }
+    return out;
+  };
+
+  let scheduledTurns = scheduleAllTurns(stitched.spans, masterBundle.timeline.actionEvents);
+  const lastScheduledEndMs = scheduledTurns.at(-1)?.actualEndMs ?? 0;
+  if (lastScheduledEndMs + 250 > masterBundle.manifest.durationMs && stitchInputs.length > 0) {
+    const lastIdx = stitchInputs.length - 1;
+    const lastSpan = stitched.spans[lastIdx];
+    const lastBeat = stitchInputs[lastIdx];
+    if (lastSpan && lastBeat) {
+      const neededLastDurationMs = lastScheduledEndMs + 300 - lastSpan.startMs;
+      stitchInputs[lastIdx] = {
+        ...lastBeat,
+        minDurationMs: Math.max(lastBeat.minDurationMs ?? 0, neededLastDurationMs),
+      };
+      stitched = await stitchFSceneBundles({
+        beats: stitchInputs,
+        outSceneDir: masterSceneDir,
+        sessionId: spec.slug,
+        title: spec.title,
+        fps,
+      });
+      masterBundle = await readFSceneBundle(masterSceneDir);
+      scheduledTurns = scheduleAllTurns(stitched.spans, masterBundle.timeline.actionEvents);
+    }
+  }
+
+  // Sync script.md timings AFTER final stitching so scene durations reflect real captures & stretches
+  if (options.syncScript !== false) {
+    syncSceneTimingsToScript(
+      path.join(projectDir, "script.md"),
+      stitched.spans.map((s) => ({ id: s.id, startSec: s.startSec, endSec: s.endSec })),
+    );
+  }
+
+  fs.writeFileSync(
+    path.join(workDir, "audio-schedule.json"),
+    `${JSON.stringify(
+      {
+        minGapMs: MIN_SPEECH_GAP_MS,
+        intervals: scheduledTurns.map((s) => ({
+          id: s.turn.id,
+          sceneId: s.turn.sceneId,
+          speaker: s.turn.speaker,
+          startMs: s.actualStartMs,
+          endMs: s.actualEndMs,
+          text: s.turn.text,
+        })),
+      },
+      null,
+      2,
+    )}\n`,
+    "utf8",
+  );
+
   const masterCaptions: FSceneCaptionSegment[] = [];
   const narrationMixCues: MixNarrationCueInput[] = [];
   const sceneWordLookup = new Map<string, FSceneWordTiming[]>();
 
-  for (const span of stitched.spans) {
-    const synth = sceneSynthesis.get(span.id);
-    if (!synth) continue;
-    const cueStartMs = span.startMs + 150;
-    const offsetWords = synth.words.map((w) => ({
+  for (const item of scheduledTurns) {
+    const { turn, actualStartMs, actualEndMs } = item;
+    const offsetWords = turn.words.map((w) => ({
       ...w,
-      startMs: Math.round((cueStartMs + w.startMs) * 100) / 100,
-      endMs: Math.round((cueStartMs + w.endMs) * 100) / 100,
+      startMs: Math.round((actualStartMs + w.startMs) * 100) / 100,
+      endMs: Math.round((actualStartMs + w.endMs) * 100) / 100,
     }));
-    sceneWordLookup.set(span.id, offsetWords);
+    const existingWords = sceneWordLookup.get(turn.sceneId) ?? [];
+    sceneWordLookup.set(turn.sceneId, [...existingWords, ...offsetWords]);
 
-    const segs = buildCaptionSegmentsFromWordTimings(offsetWords, { maxWordsPerSegment: 6 });
+    const segs = buildCaptionSegmentsFromWordTimings(offsetWords, { maxWordsPerSegment: 6 }).map(
+      (seg, idx) => ({
+        ...seg,
+        id: `${turn.id}-${idx + 1}`,
+        speaker: turn.speaker,
+        speakerColor: resolveSpeakerColor(turn.speaker),
+      }),
+    );
     masterCaptions.push(...segs);
+    masterBundle.timeline.narrationCues.push({
+      id: turn.id,
+      timestampMs: actualStartMs,
+      endTimestampMs: actualEndMs,
+      text: turn.text,
+      locale: spec.locale,
+      voice: turn.voice,
+      holdStrategy: "stretch-idle",
+    });
     narrationMixCues.push({
-      id: span.id,
-      startMs: cueStartMs,
-      audioPath: synth.wavPath,
+      id: turn.id,
+      startMs: actualStartMs,
+      audioPath: turn.wavPath,
       gainDb: 0,
+      ducksBgm: true,
+      role: "speech",
+    });
+  }
+
+  for (const sysTrack of masterBundle.manifest.tracks.audio) {
+    if (sysTrack.kind !== "system") continue;
+    const sysAudioAbs = path.join(masterSceneDir, sysTrack.path);
+    if (!fs.existsSync(sysAudioAbs)) continue;
+    narrationMixCues.push({
+      id: sysTrack.id,
+      startMs: sysTrack.startMs ?? 0,
+      audioPath: sysAudioAbs,
+      gainDb: -2,
+      ducksBgm: true,
+      role: "app",
     });
   }
 
   const captionsEnabled =
     !options.noCaptions &&
-    (spec.captions === "on" || (spec.captions === "auto" && narrationMixCues.length > 0));
+    (spec.captions === "on" || (spec.captions === "auto" && masterCaptions.length > 0));
 
   masterBundle.timeline.captions = captionsEnabled ? { [spec.locale]: masterCaptions } : {};
   writeFSceneBundle(masterSceneDir, masterBundle.manifest, masterBundle.timeline);
@@ -504,6 +809,8 @@ export async function renderStudioProject(
       startMs: 0,
       wavBytes: sfxWavBytes,
       gainDb: -3,
+      ducksBgm: false,
+      role: "sfx",
     });
   }
 
@@ -537,6 +844,8 @@ export async function renderStudioProject(
         wavBytes: bgmWavBytes,
         audioPath: bgmPath,
         gainDb: 0,
+        ducksBgm: false,
+        role: "bgm",
       });
       bgmWavBytes = undefined;
       bgmPath = undefined;
@@ -548,7 +857,8 @@ export async function renderStudioProject(
       bgmPath,
       outputPath: candidateMixPath,
       targetLufs: -14,
-      bgmBaseGainDb: narrationMixCues.some((c) => c.id !== "sfx-master") ? spec.musicLevelDb : -10,
+      truePeakCeilingDb: -1.2,
+      bgmBaseGainDb: narrationMixCues.some((c) => c.ducksBgm) ? spec.musicLevelDb : -10,
       bgmDuckDb: -18,
       minDurationMs: totalDurationMs,
     });

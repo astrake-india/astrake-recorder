@@ -5,6 +5,76 @@ import { homedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import type { ModelPackManifest } from "./types.js";
 
+export const KOKORO_STARTER_VOICES = [
+  "af_heart",
+  "am_michael",
+  "bf_emma",
+  "bm_george",
+  "hf_alpha",
+  "hm_omega",
+] as const;
+
+export const KOKORO_VOICE_IDS: readonly string[] = [
+  "af",
+  "af_alloy",
+  "af_aoede",
+  "af_bella",
+  "af_heart",
+  "af_jessica",
+  "af_kore",
+  "af_nicole",
+  "af_nova",
+  "af_river",
+  "af_sarah",
+  "af_sky",
+  "am_adam",
+  "am_echo",
+  "am_eric",
+  "am_fenrir",
+  "am_liam",
+  "am_michael",
+  "am_onyx",
+  "am_puck",
+  "am_santa",
+  "bf_alice",
+  "bf_emma",
+  "bf_isabella",
+  "bf_lily",
+  "bm_daniel",
+  "bm_fable",
+  "bm_george",
+  "bm_lewis",
+  "ef_dora",
+  "em_alex",
+  "em_santa",
+  "ff_siwis",
+  "hf_alpha",
+  "hf_beta",
+  "hm_omega",
+  "hm_psi",
+  "if_sara",
+  "im_nicola",
+  "jf_alpha",
+  "jf_gongitsune",
+  "jf_nezumi",
+  "jf_tebukuro",
+  "jm_kumo",
+  "pf_dora",
+  "pm_alex",
+  "pm_santa",
+  "zf_xiaobei",
+  "zf_xiaoni",
+  "zf_xiaoxiao",
+  "zf_xiaoyi",
+  "zm_yunjian",
+  "zm_yunxi",
+  "zm_yunxia",
+  "zm_yunyang",
+];
+
+const KOKORO_HF_VOICE_BASE =
+  "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices";
+
 export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
   {
     id: "kokoro-82m-q8",
@@ -16,25 +86,73 @@ export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
     quantization: "int8",
     locales: ["en-US", "en-GB", "es-ES", "fr-FR", "hi-IN", "ja-JP", "pt-BR", "zh-CN", "it-IT"],
     description:
-      "Compact 82M-parameter Apache-2.0 ONNX TTS pack optimized for local CPU inference.",
+      "Compact 82M-parameter Apache-2.0 ONNX TTS pack with Misaki lexicons and starter multi-speaker voices.",
     files: [
       {
         relativePath: "kokoro-v1.0.int8.onnx",
         url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/onnx/model_quantized.onnx",
-        sha256: "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
-        sizeBytes: 92_350_000,
+        sha256: "fbae9257e1e05ffc727e951ef9b9c98418e6d79f1c9b6b13bd59f5c9028a1478",
+        sizeBytes: 92_361_116,
       },
       {
-        relativePath: "voices-v1.0.bin",
-        url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/voices/af_heart.bin",
-        sha256: "8b1a9953c4611296a827abf8c47804d7e3b0c44298fc1c149afbf4c8996fb924",
-        sizeBytes: 524_288,
+        relativePath: "tokenizer.json",
+        url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/tokenizer.json",
+        sha256: "77a02c8e164413299b4b4c403b14f8e0e1c1b727db4d46a09d6327b861060a34",
+        sizeBytes: 3_497,
       },
       {
         relativePath: "config.json",
         url: "https://huggingface.co/onnx-community/Kokoro-82M-v1.0-ONNX/resolve/main/config.json",
-        sha256: "4a7d1ed414474e4033ac29ccb8653d9b4a7d1ed414474e4033ac29ccb8653d9b",
-        sizeBytes: 4_096,
+        sha256: "df34b4f930b23447cd4dc410fabfb42eb3f24e803e6c3f97d618fb359380a36f",
+        sizeBytes: 44,
+      },
+      {
+        relativePath: "us_gold.json",
+        url: "https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data/us_gold.json",
+        sha256: "dc414872a49a28ae6c141463d502fd945f3b2fde040484fdc47d00cc4612686f",
+        sizeBytes: 3_000_469,
+      },
+      {
+        relativePath: "gb_gold.json",
+        url: "https://raw.githubusercontent.com/hexgrad/misaki/fba1236595f2d2bf21d414ba6e57d25256afada3/misaki/data/gb_gold.json",
+        sha256: "29e62f4b60261c88f7f3c2c7811ca3825978948090b72d2b27d565b729282f71",
+        sizeBytes: 2_838_552,
+      },
+      {
+        relativePath: "voices/af_heart.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/af_heart.bin`,
+        sha256: "d583ccff3cdca2f7fae535cb998ac07e9fcb90f09737b9a41fa2734ec44a8f0b",
+        sizeBytes: 522_240,
+      },
+      {
+        relativePath: "voices/am_michael.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/am_michael.bin`,
+        sha256: "1d1f21dd8da39c30705cd4c75d039d265e9bc4a2a93ed09bc9e1b1225eb95ba1",
+        sizeBytes: 522_240,
+      },
+      {
+        relativePath: "voices/bf_emma.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/bf_emma.bin`,
+        sha256: "669fe0647f9dd04fcab92f1439a40eeb4c8b4ab1f82e4996fe3d918ce4a63b73",
+        sizeBytes: 522_240,
+      },
+      {
+        relativePath: "voices/bm_george.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/bm_george.bin`,
+        sha256: "c4b235a4c1f2cd3b939fed08b899ce9385638b763f7b73a59616c4fc9bd6c9bc",
+        sizeBytes: 522_240,
+      },
+      {
+        relativePath: "voices/hf_alpha.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/hf_alpha.bin`,
+        sha256: "040be6a4425411cc01fda5fd06693c76bfa78572632852bc8cda9c99232ffb56",
+        sizeBytes: 522_240,
+      },
+      {
+        relativePath: "voices/hm_omega.bin",
+        url: `${KOKORO_HF_VOICE_BASE}/hm_omega.bin`,
+        sha256: "b02d9222d9ed00ce26b302173a862c2c93f96cc40b5c422b8d14910b9ff34137",
+        sizeBytes: 522_240,
       },
     ],
   },
@@ -53,20 +171,20 @@ export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
       {
         relativePath: "encoder_model.onnx",
         url: "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/main/onnx/encoder_model_quantized.onnx",
-        sha256: "2c26b46b68ffc68ff99b453c1d30413413422d706483bfa0f98a5e886266e7ae",
-        sizeBytes: 28_500_000,
+        sha256: "1dd9ab0a7f987113d30affcba5a068d11c8f90fa0223caa3e491ade431ad9751",
+        sizeBytes: 20_513_063,
       },
       {
         relativePath: "decoder_model_merged.onnx",
         url: "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx",
-        sha256: "4b227777d4dd1fc61c6f884f48641d02b4d121d3fd328cb08b5531fcacdabf8a",
-        sizeBytes: 42_100_000,
+        sha256: "cc9f3cd6698a369c6008b41aa60aa3fb3322e7f03c9bdf19d8e6b7200afca4f3",
+        sizeBytes: 42_498_870,
       },
       {
         relativePath: "tokenizer.json",
         url: "https://huggingface.co/onnx-community/moonshine-base-ONNX/resolve/main/tokenizer.json",
-        sha256: "ef2d127de37b942baad06145e54b0c619a1f22327b2ebbcfbec78f5564afe39d",
-        sizeBytes: 380_000,
+        sha256: "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f",
+        sizeBytes: 3_761_754,
       },
     ],
   },
@@ -85,20 +203,20 @@ export const CURATED_MODEL_MANIFEST: readonly ModelPackManifest[] = [
       {
         relativePath: "encoder_model.onnx",
         url: "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/onnx/encoder_model_quantized.onnx",
-        sha256: "e7f6c011776e8db7cd330b54174fd76f7d0216b612387a5ffcfb81e6f0919683",
-        sizeBytes: 12_800_000,
+        sha256: "c6fc4b7bc5af75c0591fd157a1f3829b533d18e9769a888fd95a62e470dd4f4a",
+        sizeBytes: 7_937_661,
       },
       {
         relativePath: "decoder_model_merged.onnx",
         url: "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/onnx/decoder_model_merged_quantized.onnx",
-        sha256: "7902699be42c8a8e46fbbb4501726517e86b22c56a189f7625a6da49081b2451",
-        sizeBytes: 19_400_000,
+        sha256: "eed87831c3a6103534aae7d47a5d485025c659a1323901513961c39fe8a1a367",
+        sizeBytes: 20_243_286,
       },
       {
         relativePath: "tokenizer.json",
         url: "https://huggingface.co/onnx-community/moonshine-tiny-ONNX/resolve/main/tokenizer.json",
-        sha256: "2c624232cdd221771294dfbb310aca000a0df6ac8b66b696d90ef06fdefb64a3",
-        sizeBytes: 380_000,
+        sha256: "7b913404bdd039af4756783218af4440bc07fb7d6d8258d677e34f95b3ec416f",
+        sizeBytes: 3_761_754,
       },
     ],
   },
@@ -180,6 +298,18 @@ export interface PullModelsResult {
   readonly pulledPacks: string[];
   readonly skippedPacks: string[];
   readonly downloadedBytes: number;
+}
+
+export interface PullKokoroVoiceOptions {
+  readonly force?: boolean;
+  readonly verifyChecksum?: boolean;
+}
+
+export interface PullKokoroVoiceResult {
+  readonly voiceId: string;
+  readonly path: string;
+  readonly downloadedBytes: number;
+  readonly cached: boolean;
 }
 
 export interface CleanModelsResult {
@@ -320,6 +450,83 @@ export class ModelManager {
       pulledPacks,
       skippedPacks,
       downloadedBytes,
+    };
+  }
+
+  public async pullKokoroVoice(
+    voiceId: string,
+    options: PullKokoroVoiceOptions = {},
+  ): Promise<PullKokoroVoiceResult> {
+    const cleanVoice = voiceId.trim();
+    if (!KOKORO_VOICE_IDS.includes(cleanVoice)) {
+      throw new Error(
+        `Unknown Kokoro voice "${voiceId}". Available voices: ${KOKORO_VOICE_IDS.join(", ")}`,
+      );
+    }
+
+    const packDir = this.getPackDir("kokoro-82m-q8");
+    const relPath = `voices/${cleanVoice}.bin`;
+    const destPath = join(packDir, relPath);
+    await mkdir(dirname(destPath), { recursive: true });
+
+    const kokoroPack = this.manifest.find((m) => m.id === "kokoro-82m-q8");
+    const starterSpec = kokoroPack?.files.find((f) => f.relativePath === relPath);
+    const verifyChecksum = options.verifyChecksum ?? true;
+
+    if (!options.force) {
+      try {
+        const info = await stat(destPath);
+        if (info.isFile() && info.size > 0 && info.size % 1024 === 0) {
+          if (!verifyChecksum || !starterSpec) {
+            return { voiceId: cleanVoice, path: destPath, downloadedBytes: 0, cached: true };
+          }
+          const actualSha = await computeFileSha256(destPath);
+          if (actualSha.toLowerCase() === starterSpec.sha256.toLowerCase()) {
+            return { voiceId: cleanVoice, path: destPath, downloadedBytes: 0, cached: true };
+          }
+        }
+      } catch {
+        // Proceed to download
+      }
+    }
+
+    if (typeof this.fetchFn !== "function") {
+      throw new Error("Global fetch() is unavailable to download Kokoro voice weights.");
+    }
+
+    const url = starterSpec?.url ?? `${KOKORO_HF_VOICE_BASE}/${cleanVoice}.bin`;
+    const response = await this.fetchFn(url);
+    if (!response.ok) {
+      throw new Error(
+        `Failed to download Kokoro voice "${cleanVoice}" from ${url}: HTTP ${response.status}`,
+      );
+    }
+
+    const bytes = new Uint8Array(await response.arrayBuffer());
+    if (bytes.byteLength === 0 || bytes.byteLength % 1024 !== 0) {
+      throw new Error(
+        `Downloaded Kokoro voice "${cleanVoice}" has unexpected byte length ${bytes.byteLength} (expected non-empty multiple of 1024).`,
+      );
+    }
+
+    const partPath = `${destPath}.part`;
+    await writeFile(partPath, bytes);
+    if (verifyChecksum && starterSpec) {
+      const actualSha = createHash("sha256").update(bytes).digest("hex");
+      if (actualSha.toLowerCase() !== starterSpec.sha256.toLowerCase()) {
+        await rm(partPath, { force: true });
+        throw new Error(
+          `SHA-256 verification failed for Kokoro voice "${cleanVoice}": expected ${starterSpec.sha256}, got ${actualSha}`,
+        );
+      }
+    }
+
+    await rename(partPath, destPath);
+    return {
+      voiceId: cleanVoice,
+      path: destPath,
+      downloadedBytes: bytes.byteLength,
+      cached: false,
     };
   }
 

@@ -120,6 +120,7 @@ export async function alignCaptions(options: AlignCaptionsOptions): Promise<Alig
     modelsDir: options.modelsDir,
     encoderModelPath: options.encoderModelPath,
     decoderModelPath: options.decoderModelPath,
+    tokenizerPath: options.tokenizerPath,
     ortDylibPath: options.ortDylibPath,
     allowFallback: options.allowFallback,
   });
@@ -133,6 +134,8 @@ export async function mixAudioTrack(options: MixAudioTrackOptions): Promise<MixA
       audioPath: c.audioPath,
       wavBytes: toNodeBuffer(c.wavBytes),
       gainDb: c.gainDb,
+      ducksBgm: c.ducksBgm,
+      role: c.role,
     })),
     bgmPath: options.bgmPath,
     bgmWavBytes: toNodeBuffer(options.bgmWavBytes),
@@ -142,6 +145,7 @@ export async function mixAudioTrack(options: MixAudioTrackOptions): Promise<MixA
     targetLufs: options.targetLufs,
     bgmBaseGainDb: options.bgmBaseGainDb,
     bgmDuckDb: options.bgmDuckDb,
+    truePeakCeilingDb: options.truePeakCeilingDb,
     minDurationMs: options.minDurationMs,
   });
 }
@@ -200,6 +204,7 @@ export function createNativeAiBridge() {
       speed?: number;
       outputPath?: string;
       modelsDir: string;
+      pronunciationOverrides?: Record<string, string>;
     }) {
       const res = await synthesizeSpeech({
         text: req.text,
@@ -208,6 +213,7 @@ export function createNativeAiBridge() {
         speed: req.speed,
         outputPath: req.outputPath,
         modelsDir: req.modelsDir,
+        pronunciationOverrides: req.pronunciationOverrides,
         allowFallback: true,
       });
       return {

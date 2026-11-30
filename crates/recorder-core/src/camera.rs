@@ -108,6 +108,7 @@ impl CameraTimeline {
         } else {
             Vec::new()
         };
+        let idle_holds = build_idle_hold_windows(actions);
 
         let mut sx = SpringAxis::new(sw * 0.5);
         let mut sy = SpringAxis::new(sh * 0.5);
@@ -116,7 +117,7 @@ impl CameraTimeline {
 
         for step in 0..total_steps {
             let t_ms = step as f64 * sample_dt_ms;
-            let (tx, ty, tz) = target_at_time(t_ms, &chains, pointers, sw, sh);
+            let (tx, ty, tz) = target_at_time(t_ms, &chains, &idle_holds, pointers, sw, sh);
             let dt_s = sample_dt_ms / 1000.0;
             sx.step(tx, dt_s, spring);
             sy.step(ty, dt_s, spring);
@@ -303,9 +304,45 @@ fn nearest_pointer(pointers: &[FScenePointerSample], t_ms: f64) -> Option<(f64, 
     Some((a.x + (b.x - a.x) * frac, a.y + (b.y - a.y) * frac))
 }
 
+#[derive(Debug, Clone, Copy)]
+struct IdleHoldWindow {
+    start_ms: f64,
+    end_ms: f64,
+}
+
+fn build_idle_hold_windows(actions: &[FSceneActionEvent]) -> Vec<IdleHoldWindow> {
+    actions
+        .iter()
+        .filter_map(|act| {
+            if act.action_type != FSceneActionType::Wait {
+                return None;
+            }
+            let is_hold = act
+                .metadata
+                .as_ref()
+                .and_then(|m| m.get("idleHold"))
+                .and_then(|v| v.as_bool())
+                .unwrap_or(false);
+            if !is_hold {
+                return None;
+            }
+            let end_ms = act.end_timestamp_ms.unwrap_or(act.timestamp_ms);
+            if end_ms - act.timestamp_ms > 1500.0 {
+                Some(IdleHoldWindow {
+                    start_ms: act.timestamp_ms,
+                    end_ms,
+                })
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+
 fn target_at_time(
     t_ms: f64,
     chains: &[ZoomChainWindow],
+    idle_holds: &[IdleHoldWindow],
     pointers: &[FScenePointerSample],
     src_w: f64,
     src_h: f64,
@@ -322,6 +359,23 @@ fn target_at_time(
                 }
             }
             return (chosen.1, chosen.2, chosen.3);
+        }
+    }
+    for hold in idle_holds {
+        if t_ms >= hold.start_ms && t_ms <= hold.end_ms {
+            // Smooth documentary Ken Burns breathing (1.05x..1.085x + quadrature pan) so
+            // long stretched holds have headroom to pan and never hit zero-velocity troughs.
+            let elapsed_sec = ((t_ms - hold.start_ms) / 1000.0).max(0.0);
+            let cycle = elapsed_sec * 1.35;
+            let base_pos = (src_w * 0.5, src_h * 0.5);
+            let drift_x = src_w * 0.022 * (cycle * 0.85 + 0.4).sin();
+            let drift_y = src_h * 0.012 * (cycle * 0.65).cos();
+            let drift_zoom = 1.05 + 0.035 * (0.5 - 0.5 * cycle.cos());
+            return (
+                (base_pos.0 + drift_x).clamp(0.0, src_w),
+                (base_pos.1 + drift_y).clamp(0.0, src_h),
+                drift_zoom,
+            );
         }
     }
     // When zoomed out (1.0), still track pointer gently for portrait/square auto-pan

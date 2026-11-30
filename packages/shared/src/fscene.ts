@@ -148,6 +148,8 @@ export const FSceneCaptionSegmentSchema = z.object({
   endMs: z.number().nonnegative(),
   text: z.string(),
   words: z.array(FSceneWordTimingSchema).optional(),
+  speaker: z.string().optional(),
+  speakerColor: z.string().optional(),
 });
 export type FSceneCaptionSegment = z.infer<typeof FSceneCaptionSegmentSchema>;
 
@@ -160,6 +162,7 @@ export const FSceneAudioTrackSchema = z.object({
   sampleRateHz: z.number().int().positive().optional(),
   channels: z.number().int().positive().optional(),
   durationMs: z.number().nonnegative().optional(),
+  startMs: z.number().nonnegative().optional(),
   lufs: z.number().optional(),
 });
 export type FSceneAudioTrack = z.infer<typeof FSceneAudioTrackSchema>;

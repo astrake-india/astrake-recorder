@@ -168,4 +168,53 @@ Sound effects: on
     const frozen = evaluateMotionLiveliness(new Array(20).fill(0.01), 10.5);
     assert.equal(frozen.passed, false);
   });
+
+  it("parses Voices, Allow locale fallback, Pronunciation, audio=true, and @action/@after multi-speaker turns", () => {
+    const md = `# script.md: multi-speaker-demo
+Mode: demo
+Aspect: 16:9
+Locale: en-US
+Voice: kokoro:af_heart
+Voices: narrator=kokoro:af_heart, operator=kokoro:am_michael, app=kokoro:bf_emma
+Allow locale fallback: true
+
+## Narration
+- s01: Meet Astrake Recorder.
+- s02@0.5s [narrator]: Watch the operator trigger live playback.
+- s02@action:play-btn+0.2s [operator]: Triggering app response now.
+- s02@after [app]: Response audio ready.
+
+## Scenes
+| id | start | end | visual | note |
+|---|---|---|---|---|
+| s01 | auto | auto(2.5s) | hook: Multi-Speaker ; Studio v0.3 ; DEMO | hook |
+| s02 | auto | auto(3.0s) | capture: url=http://127.0.0.1:4173 ; actions=actions.json ; audio=true | live capture |
+
+## Pronunciation
+- Astrake -> ass-trayk
+- GSTIN -> G S T I N
+`;
+
+    const spec = parseStudioScript(md);
+    assert.equal(spec.allowLocaleFallback, true);
+    assert.deepEqual(spec.voices, {
+      narrator: "kokoro:af_heart",
+      operator: "kokoro:am_michael",
+      app: "kokoro:bf_emma",
+    });
+    assert.deepEqual(spec.pronunciations, {
+      Astrake: "ass-trayk",
+      GSTIN: "G S T I N",
+    });
+    assert.equal(spec.scenes[1]?.visual.captureAudio, true);
+    assert.equal(spec.scenes[1]?.turns.length, 3);
+    assert.equal(spec.scenes[1]?.turns[0]?.anchorKind, "offset");
+    assert.equal(spec.scenes[1]?.turns[0]?.offsetSec, 0.5);
+    assert.equal(spec.scenes[1]?.turns[1]?.anchorKind, "action");
+    assert.equal(spec.scenes[1]?.turns[1]?.actionId, "play-btn");
+    assert.equal(spec.scenes[1]?.turns[1]?.offsetSec, 0.2);
+    assert.equal(spec.scenes[1]?.turns[1]?.speaker, "operator");
+    assert.equal(spec.scenes[1]?.turns[2]?.anchorKind, "after");
+    assert.equal(spec.scenes[1]?.turns[2]?.speaker, "app");
+  });
 });

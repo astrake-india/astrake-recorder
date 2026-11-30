@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { after, before, describe, it } from "node:test";
@@ -10,7 +11,12 @@ import {
   parseFSceneTimeline,
 } from "@astrake/recorder-shared";
 import { startDemoAppServer } from "../../../fixtures/demo-app/dist/index.js";
-import { buildZoomChains, createBrowserWorkerClient, readFSceneBundle } from "../dist/index.js";
+import {
+  buildZoomChains,
+  createBrowserWorkerClient,
+  readFSceneBundle,
+  recordWebSession,
+} from "../dist/index.js";
 
 describe("@astrake/recorder-capture-web real Playwright E2E", () => {
   let demoApp;
@@ -210,5 +216,93 @@ describe("@astrake/recorder-capture-web real Playwright E2E", () => {
 
     // Clean up failed session so worker remains healthy
     await worker.stopRecording(session.sessionId).catch(() => {});
+  });
+
+  it("captures Web Audio, speechSynthesis events, and custom action IDs when captureAudio is enabled", async () => {
+    const html = `<!doctype html>
+<html>
+  <body>
+    <button id="play-btn" type="button">Play App Response</button>
+    <p id="status">idle</p>
+    <script>
+      document.getElementById("play-btn").addEventListener("click", () => {
+        const ctx = new AudioContext();
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.frequency.value = 440;
+        gain.gain.value = 0.25;
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start();
+        setTimeout(() => {
+          osc.stop();
+          ctx.close().catch(() => {});
+        }, 320);
+
+        const utt = new SpeechSynthesisUtterance("Hello from app");
+        utt.lang = "en-US";
+        utt.onend = () => {
+          document.getElementById("status").textContent = "done";
+        };
+        window.speechSynthesis.speak(utt);
+      });
+    </script>
+  </body>
+</html>`;
+
+    const srv = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      res.end(html);
+    });
+    await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
+    const addr = srv.address();
+    const url = `http://127.0.0.1:${addr.port}/`;
+
+    try {
+      const stopped = await recordWebSession(
+        {
+          url,
+          outputDir: tmpRoot,
+          filename: "audio-capture",
+          captureAudio: true,
+          strict: true,
+        },
+        [
+          {
+            id: "play-btn",
+            type: "click",
+            selector: "#play-btn",
+            paceOverride: true,
+            pauseAfter: 100,
+          },
+          { type: "waitForAudioIdle", timeout: 5000 },
+        ],
+      );
+
+      assert.ok(
+        stopped.timeline.actionEvents.some((a) => a.id === "play-btn"),
+        "expected custom action id 'play-btn' to be preserved",
+      );
+      const speechAct = stopped.timeline.actionEvents.find(
+        (a) => a.metadata?.originalActionType === "app-speech",
+      );
+      assert.ok(speechAct, "expected intercepted speechSynthesis app-speech action event");
+      assert.equal(speechAct.metadata?.text, "Hello from app");
+
+      assert.ok(
+        stopped.manifest.tracks.audio.length >= 1,
+        "expected captured system audio track in manifest.tracks.audio",
+      );
+      const track = stopped.manifest.tracks.audio[0];
+      assert.equal(track.kind, "system");
+      const wavAbs = path.join(stopped.bundleDir, track.path);
+      assert.ok(fs.existsSync(wavAbs), `expected captured WAV at ${wavAbs}`);
+      assert.ok(
+        fs.statSync(wavAbs).size > 44,
+        "expected non-empty PCM WAV captured from Web Audio",
+      );
+    } finally {
+      await new Promise((resolve) => srv.close(resolve));
+    }
   });
 });

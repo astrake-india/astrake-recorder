@@ -128,8 +128,10 @@ export interface SynthesizeSpeechOptions {
   modelsDir?: string;
   modelPath?: string;
   voicesPath?: string;
+  tokenizerPath?: string;
   ortDylibPath?: string;
   allowFallback?: boolean;
+  pronunciationOverrides?: Record<string, string>;
 }
 
 export interface SynthesizeSpeechResult {
@@ -151,6 +153,7 @@ export interface AlignCaptionsOptions {
   modelsDir?: string;
   encoderModelPath?: string;
   decoderModelPath?: string;
+  tokenizerPath?: string;
   ortDylibPath?: string;
   allowFallback?: boolean;
 }
@@ -169,6 +172,8 @@ export interface MixNarrationCueInput {
   audioPath?: string;
   wavBytes?: Uint8Array;
   gainDb?: number;
+  ducksBgm?: boolean;
+  role?: "speech" | "sfx" | "app" | string;
 }
 
 export interface MixAudioTrackOptions {
@@ -181,6 +186,7 @@ export interface MixAudioTrackOptions {
   targetLufs?: number;
   bgmBaseGainDb?: number;
   bgmDuckDb?: number;
+  truePeakCeilingDb?: number;
   minDurationMs?: number;
 }
 
@@ -197,6 +203,7 @@ export interface MixAudioTrackResult {
   durationMs: number;
   integratedLufs: number;
   peakDbfs: number;
+  truePeakDbfs: number;
   speechWindows: SpeechWindow[];
 }
 
@@ -377,6 +384,7 @@ export interface RawNativeAddon {
     modelsDir?: string;
     encoderModelPath?: string;
     decoderModelPath?: string;
+    tokenizerPath?: string;
     ortDylibPath?: string;
     allowFallback?: boolean;
   }): Promise<AlignCaptionsResult>;
@@ -387,6 +395,8 @@ export interface RawNativeAddon {
       audioPath?: string;
       wavBytes?: Buffer;
       gainDb?: number;
+      ducksBgm?: boolean;
+      role?: string;
     }>;
     bgmPath?: string;
     bgmWavBytes?: Buffer;
@@ -396,6 +406,7 @@ export interface RawNativeAddon {
     targetLufs?: number;
     bgmBaseGainDb?: number;
     bgmDuckDb?: number;
+    truePeakCeilingDb?: number;
     minDurationMs?: number;
   }): Promise<MixAudioTrackResult>;
   planIdleHoldStretch(options: {

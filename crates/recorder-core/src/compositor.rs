@@ -1524,22 +1524,46 @@ fn render_captions(
     let font_size = style.font_size_px as f32;
     let line_h = (font_size * 1.3).ceil();
 
-    // Build spans (karaoke word-by-word highlight if words are provided)
+    let speaker_label = seg
+        .speaker
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
+    let speaker_badge_color = speaker_label.map(|label| {
+        if let Some(custom) = seg.speaker_color.as_deref() {
+            return parse_css_color(custom, hi);
+        }
+        match label.to_ascii_lowercase().as_str() {
+            "operator" | "user" => [16, 185, 129, 255],
+            "app" | "system" | "assistant" => [245, 158, 11, 255],
+            _ => [56, 189, 248, 255],
+        }
+    });
+
+    // Build spans (optional [Speaker] prefix + karaoke word-by-word highlight)
     let mut owned_words: Vec<(String, [u8; 4], bool)> = Vec::new();
-    if matches!(style.style, CaptionRenderStyle::Karaoke) {
+    if let (Some(label), Some(col)) = (speaker_label, speaker_badge_color) {
+        let mut chars = label.chars();
+        let formatted = match chars.next() {
+            Some(first) => format!("[{}{}] ", first.to_uppercase(), chars.as_str()),
+            None => "[Speaker] ".to_string(),
+        };
+        owned_words.push((formatted, col, true));
+    }
+
+    let has_karaoke_words = matches!(style.style, CaptionRenderStyle::Karaoke)
+        && seg.words.as_ref().is_some_and(|w| !w.is_empty());
+    if has_karaoke_words {
         if let Some(words) = &seg.words {
-            if !words.is_empty() {
-                for (i, w) in words.iter().enumerate() {
-                    let prefix = if i == 0 { "" } else { " " };
-                    let active = t_scene_ms >= w.start_ms;
-                    let col = if active { hi } else { fg };
-                    owned_words.push((format!("{prefix}{}", w.word), col, active));
-                }
+            for (i, w) in words.iter().enumerate() {
+                let prefix = if i == 0 { "" } else { " " };
+                let active = t_scene_ms >= w.start_ms;
+                let col = if active { hi } else { fg };
+                owned_words.push((format!("{prefix}{}", w.word), col, active));
             }
         }
-    }
-    if owned_words.is_empty() {
-        owned_words.push((seg.text.clone(), fg, true));
+    } else {
+        owned_words.push((seg.text.clone(), fg, speaker_label.is_none()));
     }
 
     let spans: Vec<TextSpan<'_>> = owned_words
@@ -1560,7 +1584,7 @@ fn render_captions(
         Align::Center,
     );
 
-    let pad_x = 24.0_f32;
+    let pad_x = if speaker_label.is_some() { 28.0_f32 } else { 24.0_f32 };
     let pad_y = 12.0_f32;
     let pill_w = (measured_w + pad_x * 2.0).min(fw - 48.0).max(140.0);
     let pill_h = measured_h + pad_y * 2.0;
@@ -1590,6 +1614,19 @@ fn render_captions(
         };
         p.set_color(rgba_to_skia_color(bg));
         pixmap.fill_path(&bg_path, &p, FillRule::Winding, Transform::identity(), None);
+    }
+
+    if let Some(accent_col) = speaker_badge_color {
+        let bar_h = (pill_h - 18.0).max(10.0);
+        if let Some(bar_path) = build_rounded_rect_path(pill_x + 9.0, pill_y + 9.0, 4.0, bar_h, 2.0)
+        {
+            let mut ap = Paint {
+                anti_alias: true,
+                ..Paint::default()
+            };
+            ap.set_color(rgba_to_skia_color(accent_col));
+            pixmap.fill_path(&bar_path, &ap, FillRule::Winding, Transform::identity(), None);
+        }
     }
 
     let text_x = (fw - max_w) * 0.5;

@@ -15,6 +15,7 @@ Verify every item below before delivering a final video to the user.
 8. Were normalized assets in `media/` visually inspected for crispness and logged with credit in `work/media-sources.json`?
 
 ## Audio, QA & Review
-9. Did `astrake-recorder qa` pass **`10/10`** (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`)?
+9. Did `astrake-recorder qa` pass **`11/11`** (`dimensions`, `fps`, `audio_stream`, `av_sync`, `duration_cap`, `loudness_lufs`, `true_peak`, `black_frames`, `motion_liveliness`, `stage_layout_contrast`, `narration_overlap`)?
 10. Were `work/qa/contact.jpg` and `work/qa/opening.jpg` visually inspected after the final render?
-11. Were all comments pinned in `astrake-recorder review` addressed and acknowledged before final export?
+11. Were multi-speaker turns, browser-captured app audio/speech, and custom `## Pronunciation` overrides verified collision-free in `work/audio-schedule.json`?
+12. Were all comments pinned in `astrake-recorder review` addressed and acknowledged before final export?

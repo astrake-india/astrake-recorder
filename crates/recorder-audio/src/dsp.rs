@@ -1,14 +1,17 @@
 use ebur128::{EbuR128, Mode};
 use rubato::audioadapter::{Adapter, AdapterMut};
 use rubato::audioadapter_buffers::owned::InterleavedOwned;
-use rubato::{Async, Fft, FixedSync, Resampler, SincInterpolationParameters, SincInterpolationType, WindowFunction};
+use rubato::{
+    Async, Fft, FixedSync, Resampler, SincInterpolationParameters, SincInterpolationType,
+    WindowFunction,
+};
 
 use crate::error::AudioError;
 use crate::wav::AudioBuffer;
 
 pub const DEFAULT_TARGET_LUFS: f64 = -14.0;
 pub const DEFAULT_BGM_DUCK_DB: f32 = -18.0;
-pub const DEFAULT_TRUE_PEAK_CEILING_DB: f64 = -1.0;
+pub const DEFAULT_TRUE_PEAK_CEILING_DB: f64 = -1.2;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeechWindow {
@@ -23,6 +26,8 @@ pub struct NarrationCueAudio {
     pub start_ms: f64,
     pub audio: AudioBuffer,
     pub gain_db: f32,
+    pub ducks_bgm: bool,
+    pub role: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -62,17 +67,25 @@ pub struct MixedAudioResult {
     pub speech_windows: Vec<SpeechWindow>,
     pub integrated_lufs: f64,
     pub peak_dbfs: f64,
+    pub true_peak_dbfs: f64,
 }
 
 /// Resamples `input` to `target_sample_rate_hz` using `rubato` FFT/sinc resampling.
-pub fn resample_audio(input: &AudioBuffer, target_sample_rate_hz: u32) -> Result<AudioBuffer, AudioError> {
+pub fn resample_audio(
+    input: &AudioBuffer,
+    target_sample_rate_hz: u32,
+) -> Result<AudioBuffer, AudioError> {
     if target_sample_rate_hz == 0 {
         return Err(AudioError::Resample(
             "target_sample_rate_hz must be > 0".to_string(),
         ));
     }
     if input.sample_rate_hz == target_sample_rate_hz || input.is_empty() {
-        return AudioBuffer::new(input.samples.clone(), target_sample_rate_hz, input.channels);
+        return AudioBuffer::new(
+            input.samples.clone(),
+            target_sample_rate_hz,
+            input.channels,
+        );
     }
 
     let channels = input.channels as usize;
@@ -132,8 +145,13 @@ pub fn resample_audio(input: &AudioBuffer, target_sample_rate_hz: u32) -> Result
 
 /// Measures EBU R128 integrated loudness (LUFS) of an [`AudioBuffer`].
 pub fn measure_integrated_lufs(buffer: &AudioBuffer) -> Result<f64, AudioError> {
+    Ok(measure_loudness_and_true_peak(buffer)?.0)
+}
+
+/// Measures EBU R128 integrated loudness (LUFS) and 4x oversampled true peak (dBFS).
+pub fn measure_loudness_and_true_peak(buffer: &AudioBuffer) -> Result<(f64, f64), AudioError> {
     if buffer.is_empty() {
-        return Ok(-70.0);
+        return Ok((-70.0, -120.0));
     }
 
     let mut ebu = EbuR128::new(
@@ -143,8 +161,6 @@ pub fn measure_integrated_lufs(buffer: &AudioBuffer) -> Result<f64, AudioError> 
     )
     .map_err(|e| AudioError::Loudness(format!("Failed to create EbuR128 analyzer: {e}")))?;
 
-    // EBU R128 integrated loudness requires >= 400ms gating block; repeat short buffers
-    // solely for gating measurement so short clips still produce accurate steady-state LUFS.
     let min_frames = (buffer.sample_rate_hz as usize * 45) / 100;
     let frame_count = buffer.frame_count();
     if frame_count >= min_frames {
@@ -161,14 +177,91 @@ pub fn measure_integrated_lufs(buffer: &AudioBuffer) -> Result<f64, AudioError> 
     let lufs = ebu
         .loudness_global()
         .map_err(|e| AudioError::Loudness(format!("EbuR128 loudness_global failed: {e}")))?;
-    if lufs.is_finite() {
-        Ok(lufs)
+    let mut max_tp_linear = 0.0_f64;
+    for c in 0..u32::from(buffer.channels) {
+        if let Ok(tp) = ebu.true_peak(c) {
+            max_tp_linear = max_tp_linear.max(tp.abs());
+        }
+    }
+    let true_peak_dbfs = if max_tp_linear > 1e-6 {
+        20.0 * max_tp_linear.log10()
     } else {
-        Ok(-70.0)
+        -120.0
+    };
+
+    Ok((if lufs.is_finite() { lufs } else { -70.0 }, true_peak_dbfs))
+}
+
+/// Estimates 4x oversampled per-frame peak amplitude across all channels using cubic Catmull-Rom
+/// inter-sample interpolation so sub-sample AAC-clipping transients are caught before encoding.
+fn apply_true_peak_lookahead_limiter(
+    samples: &mut [f32],
+    channels: usize,
+    sample_rate_hz: u32,
+    ceiling_linear: f32,
+) {
+    let frames = samples.len() / channels.max(1);
+    if frames == 0 || ceiling_linear <= 0.0 {
+        return;
+    }
+
+    let mut frame_peaks = vec![0.0_f32; frames];
+    for (f, slot) in frame_peaks.iter_mut().enumerate() {
+        let mut p = 0.0_f32;
+        for ch in 0..channels {
+            let get = |idx: usize| samples[idx.min(frames - 1) * channels + ch];
+            let x0 = get(f.saturating_sub(1));
+            let x1 = get(f);
+            let x2 = get(f + 1);
+            let x3 = get(f + 2);
+            p = p.max(x1.abs());
+            if f + 1 < frames {
+                for &t in &[0.25_f32, 0.5_f32, 0.75_f32] {
+                    let t2 = t * t;
+                    let t3 = t2 * t;
+                    let interp = 0.5
+                        * ((2.0 * x1)
+                            + (-x0 + x2) * t
+                            + (2.0 * x0 - 5.0 * x1 + 4.0 * x2 - x3) * t2
+                            + (-x0 + 3.0 * x1 - 3.0 * x2 + x3) * t3);
+                    p = p.max(interp.abs());
+                }
+            }
+        }
+        *slot = p;
+    }
+
+    let lookahead = ((0.005 * f64::from(sample_rate_hz)).round() as usize).max(1);
+    let mut target_gain = vec![1.0_f32; frames];
+    for (f, &pk) in frame_peaks.iter().enumerate() {
+        if pk > ceiling_linear {
+            let needed = ceiling_linear / pk;
+            let start = f.saturating_sub(lookahead);
+            for slot in &mut target_gain[start..=f] {
+                *slot = (*slot).min(needed);
+            }
+        }
+    }
+
+    // Fast instant attack, smooth 65 ms exponential release.
+    let release_samples = (0.065 * f64::from(sample_rate_hz)).max(1.0);
+    let release_coeff = (1.0 - (-2.2 / release_samples).exp()) as f32;
+    let mut gain = 1.0_f32;
+    for (f, &desired) in target_gain.iter().enumerate() {
+        if desired < gain {
+            gain = desired;
+        } else {
+            gain += (desired - gain) * release_coeff;
+        }
+        let base = f * channels;
+        for ch in 0..channels {
+            samples[base + ch] = (samples[base + ch] * gain).clamp(-ceiling_linear, ceiling_linear);
+        }
     }
 }
 
-/// Normalizes `buffer` to `target_lufs` (EBU R128, typically `-14.0 LUFS`) with peak limiting.
+/// Normalizes `buffer` to `target_lufs` (EBU R128, typically `-14.0 LUFS`) with 4x oversampled
+/// lookahead true-peak limiting strictly bounded by `true_peak_ceiling_db` (default `-1.2 dBTP`).
 pub fn normalize_lufs(
     buffer: &AudioBuffer,
     target_lufs: f64,
@@ -183,38 +276,52 @@ pub fn normalize_lufs(
         return Ok((buffer.clone(), measured));
     }
 
+    let safe_ceiling_db = true_peak_ceiling_db.min(-0.6);
+    let ceiling_linear = 10.0_f64.powf(safe_ceiling_db / 20.0) as f32;
     let gain_db = (target_lufs - measured).clamp(-40.0, 40.0);
     let gain_linear = 10.0_f64.powf(gain_db / 20.0) as f32;
-    let ceiling_linear = 10.0_f64.powf(true_peak_ceiling_db / 20.0) as f32;
 
-    let mut out_samples: Vec<f32> = buffer
-        .samples
-        .iter()
-        .map(|&s| {
-            let scaled = s * gain_linear;
-            if scaled.abs() > ceiling_linear {
-                // Smooth soft-knee limiting above ceiling to avoid hard digital clipping.
-                let sign = scaled.signum();
-                let excess = scaled.abs() - ceiling_linear;
-                sign * (ceiling_linear + (excess / (1.0 + excess * 4.0)) * 0.08).min(0.995)
-            } else {
-                scaled
-            }
-        })
-        .collect();
+    let mut out_samples: Vec<f32> = buffer.samples.iter().map(|&s| s * gain_linear).collect();
+    apply_true_peak_lookahead_limiter(
+        &mut out_samples,
+        usize::from(buffer.channels),
+        buffer.sample_rate_hz,
+        ceiling_linear,
+    );
 
-    // Ensure no sample exceeds 1.0 even on extreme transients.
-    for s in &mut out_samples {
-        *s = s.clamp(-0.995, 0.995);
+    let mut normalized = AudioBuffer::new(out_samples, buffer.sample_rate_hz, buffer.channels)?;
+    let (mut final_lufs, mut final_tp) = measure_loudness_and_true_peak(&normalized)?;
+
+    // Second pass if limiting pulled LUFS significantly below target while headroom remains.
+    if final_lufs > -65.0 && (target_lufs - final_lufs) > 0.4 {
+        let trim_db = (target_lufs - final_lufs).clamp(0.0, 6.0);
+        let trim_lin = 10.0_f64.powf(trim_db / 20.0) as f32;
+        for s in &mut normalized.samples {
+            *s *= trim_lin;
+        }
+        apply_true_peak_lookahead_limiter(
+            &mut normalized.samples,
+            usize::from(buffer.channels),
+            buffer.sample_rate_hz,
+            ceiling_linear,
+        );
+        (final_lufs, final_tp) = measure_loudness_and_true_peak(&normalized)?;
     }
 
-    let normalized = AudioBuffer::new(out_samples, buffer.sample_rate_hz, buffer.channels)?;
-    let final_lufs = measure_integrated_lufs(&normalized)?;
+    // Strict EBU R128 4x true-peak verification guard.
+    if final_tp > safe_ceiling_db {
+        let overshoot_lin = 10.0_f64.powf((safe_ceiling_db - final_tp - 0.05) / 20.0) as f32;
+        for s in &mut normalized.samples {
+            *s *= overshoot_lin;
+        }
+        (final_lufs, _) = measure_loudness_and_true_peak(&normalized)?;
+    }
+
     Ok((normalized, final_lufs))
 }
 
-/// Mixes frame-accurate narration cues with optional background music, applies `-18 dB`
-/// speech-window ducking to the BGM track, and normalizes the final master to `-14 LUFS`.
+/// Mixes frame-accurate narration/app cues + optional SFX bus with background music, applies
+/// `-18 dB` BGM ducking over speech windows only, and normalizes to `-14 LUFS` at `-1.2 dBTP`.
 pub fn mix_narration_and_bgm(
     cues: &[NarrationCueAudio],
     bgm: Option<&AudioBuffer>,
@@ -223,8 +330,7 @@ pub fn mix_narration_and_bgm(
     let sr = config.target_sample_rate_hz;
     let ch = config.target_channels;
 
-    // 1. Resample/conform all narration cues and compute exact placement windows.
-    let mut prepared_cues: Vec<(usize, f64, AudioBuffer)> = Vec::with_capacity(cues.len());
+    let mut prepared_cues: Vec<(usize, f64, bool, AudioBuffer)> = Vec::with_capacity(cues.len());
     let mut speech_windows: Vec<SpeechWindow> = Vec::with_capacity(cues.len());
     let mut max_end_frames = config
         .min_duration_ms
@@ -237,13 +343,21 @@ pub fn mix_narration_and_bgm(
         let end_frame = start_frame + conformed.frame_count();
         max_end_frames = max_end_frames.max(end_frame);
 
-        let end_ms = cue.start_ms.max(0.0) + conformed.duration_ms();
-        speech_windows.push(SpeechWindow {
-            id: cue.id.clone(),
-            start_ms: cue.start_ms.max(0.0),
-            end_ms,
-        });
-        prepared_cues.push((start_frame, f64::from(cue.gain_db), conformed));
+        let is_sfx = cue
+            .role
+            .as_deref()
+            .is_some_and(|r| r.eq_ignore_ascii_case("sfx"));
+        let ducks_bgm = cue.ducks_bgm && !is_sfx;
+
+        if ducks_bgm {
+            let end_ms = cue.start_ms.max(0.0) + conformed.duration_ms();
+            speech_windows.push(SpeechWindow {
+                id: cue.id.clone(),
+                start_ms: cue.start_ms.max(0.0),
+                end_ms,
+            });
+        }
+        prepared_cues.push((start_frame, f64::from(cue.gain_db), ducks_bgm, conformed));
     }
 
     if max_end_frames == 0 {
@@ -259,12 +373,13 @@ pub fn mix_narration_and_bgm(
             speech_windows,
             integrated_lufs: -70.0,
             peak_dbfs: -120.0,
+            true_peak_dbfs: -120.0,
         });
     }
 
     let mut mix_samples = vec![0.0_f32; max_end_frames * ch as usize];
 
-    // 2. Mix background music with smooth -18 dB ducking envelope over speech windows.
+    // 2. Mix background music with smooth -18 dB ducking envelope over speech windows only.
     if let Some(bg) = bgm {
         let conformed_bg = conform_audio(bg, sr, ch)?;
         let bg_frames = conformed_bg.frame_count();
@@ -292,8 +407,19 @@ pub fn mix_narration_and_bgm(
         }
     }
 
-    // 3. Layer frame-accurate narration cues onto the master buffer.
-    for (start_frame, gain_db, cue_audio) in prepared_cues {
+    // Gentle -4 dB attenuation on non-speech SFX tracks while speech is active.
+    let sfx_speech_envelope = build_ducking_envelope(
+        max_end_frames,
+        sr,
+        &speech_windows,
+        db_to_linear(-4.0),
+        25.0,
+        120.0,
+        20.0,
+    );
+
+    // 3. Layer speech and non-ducking SFX cues onto the master buffer.
+    for (start_frame, gain_db, ducks_bgm, cue_audio) in prepared_cues {
         let cue_gain = db_to_linear(gain_db as f32);
         let frames = cue_audio.frame_count();
         for frame in 0..frames {
@@ -301,9 +427,14 @@ pub fn mix_narration_and_bgm(
             if dst_frame >= max_end_frames {
                 break;
             }
+            let bus_gain = if ducks_bgm {
+                cue_gain
+            } else {
+                cue_gain * sfx_speech_envelope[dst_frame]
+            };
             for c in 0..ch as usize {
                 mix_samples[dst_frame * ch as usize + c] +=
-                    cue_audio.samples[frame * ch as usize + c] * cue_gain;
+                    cue_audio.samples[frame * ch as usize + c] * bus_gain;
             }
         }
     }
@@ -313,12 +444,14 @@ pub fn mix_narration_and_bgm(
         normalize_lufs(&raw_mix, config.target_lufs, config.true_peak_ceiling_db)?;
     let peak = normalized.peak_linear();
     let peak_dbfs = 20.0 * f64::from(peak.max(1e-6)).log10();
+    let (_, true_peak_dbfs) = measure_loudness_and_true_peak(&normalized)?;
 
     Ok(MixedAudioResult {
         audio: normalized,
         speech_windows,
         integrated_lufs,
         peak_dbfs,
+        true_peak_dbfs,
     })
 }
 

@@ -238,6 +238,10 @@ pub struct FSceneCaptionSegment {
     pub text: String,
     #[serde(default)]
     pub words: Option<Vec<FSceneWordTiming>>,
+    #[serde(default)]
+    pub speaker: Option<String>,
+    #[serde(default)]
+    pub speaker_color: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -255,6 +259,8 @@ pub struct FSceneAudioTrack {
     pub channels: Option<u32>,
     #[serde(default)]
     pub duration_ms: Option<f64>,
+    #[serde(default)]
+    pub start_ms: Option<f64>,
     #[serde(default)]
     pub lufs: Option<f64>,
 }

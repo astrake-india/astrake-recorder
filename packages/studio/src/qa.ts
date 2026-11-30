@@ -388,6 +388,72 @@ export async function runStudioQa(options: RunStudioQaOptions): Promise<StudioQa
         : `${auditErrors.length} violations: ${auditErrors.slice(0, 3).join("; ")}`,
   });
 
+  // 11. Zero overlapping speech turns across all speakers
+  const schedulePath = path.join(projectDir, "work", "audio-schedule.json");
+  let speechIntervals: Array<{
+    id: string;
+    speaker?: string;
+    startMs: number;
+    endMs: number;
+  }> = [];
+  if (fs.existsSync(schedulePath)) {
+    try {
+      const sched = JSON.parse(fs.readFileSync(schedulePath, "utf8")) as {
+        intervals?: Array<{ id: string; speaker?: string; startMs: number; endMs: number }>;
+      };
+      if (Array.isArray(sched.intervals)) {
+        speechIntervals = sched.intervals;
+      }
+    } catch {
+      // Fall back to master timeline check below
+    }
+  } else {
+    const timelinePath = path.join(projectDir, "work", "master.fscene", "timeline.json");
+    if (fs.existsSync(timelinePath)) {
+      try {
+        const tl = JSON.parse(fs.readFileSync(timelinePath, "utf8")) as {
+          narrationCues?: Array<{
+            id: string;
+            timestampMs: number;
+            endTimestampMs?: number;
+          }>;
+        };
+        if (Array.isArray(tl.narrationCues)) {
+          speechIntervals = tl.narrationCues
+            .filter((c) => typeof c.endTimestampMs === "number")
+            .map((c) => ({
+              id: c.id,
+              startMs: c.timestampMs,
+              endMs: c.endTimestampMs as number,
+            }));
+        }
+      } catch {
+        // Ignore corrupt timeline
+      }
+    }
+  }
+
+  const sortedIntervals = [...speechIntervals].sort((a, b) => a.startMs - b.startMs);
+  const overlaps: string[] = [];
+  for (let i = 1; i < sortedIntervals.length; i++) {
+    const prev = sortedIntervals[i - 1];
+    const cur = sortedIntervals[i];
+    if (prev && cur && cur.startMs < prev.endMs - 1) {
+      overlaps.push(
+        `${prev.id}(${Math.round(prev.endMs)}ms) > ${cur.id}(${Math.round(cur.startMs)}ms)`,
+      );
+    }
+  }
+  checks.push({
+    id: "narration_overlap",
+    label: "Zero overlapping speech turns",
+    passed: overlaps.length === 0,
+    detail:
+      overlaps.length === 0
+        ? `0 overlaps across ${sortedIntervals.length} speech turns`
+        : `${overlaps.length} overlaps: ${overlaps.slice(0, 3).join("; ")}`,
+  });
+
   // Export visual inspection sheets
   const qaDir = path.join(projectDir, "work", "qa");
   const cutsDir = path.join(qaDir, "cuts");

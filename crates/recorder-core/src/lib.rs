@@ -114,6 +114,8 @@ mod tests {
                         confidence: Some(0.99),
                     },
                 ]),
+                speaker: None,
+                speaker_color: None,
             }],
         );
 
@@ -338,6 +340,145 @@ mod tests {
             landscape_centers.windows(2).any(|w| w[0] != w[1]),
             "content region stayed frozen across all rendered frames: {:?}",
             landscape_centers
+        );
+    }
+
+    #[test]
+    fn idle_hold_drift_applies_breathing_zoom_only_above_threshold() {
+        let long_hold = vec![FSceneActionEvent {
+            id: "hold-long".to_string(),
+            timestamp_ms: 0.0,
+            end_timestamp_ms: Some(3000.0),
+            action_type: FSceneActionType::Wait,
+            selector: None,
+            label: None,
+            value: None,
+            key: None,
+            url: None,
+            rect: None,
+            a11y: None,
+            pace_hint: None,
+            metadata: Some(serde_json::json!({ "idleHold": true })),
+        }];
+        let cam_long = CameraTimeline::solve(
+            1280,
+            720,
+            3000.0,
+            60.0,
+            &long_hold,
+            &[],
+            SpringConfig::default(),
+            true,
+        );
+        let vp_mid = cam_long.viewport_at(1500.0, 1920, 1080);
+        assert!(
+            vp_mid.zoom > 1.01,
+            "expected idleHold > 1500ms to apply gentle breathing zoom, got {}",
+            vp_mid.zoom
+        );
+
+        let short_or_unflagged = vec![
+            FSceneActionEvent {
+                id: "hold-short".to_string(),
+                timestamp_ms: 0.0,
+                end_timestamp_ms: Some(1200.0),
+                action_type: FSceneActionType::Wait,
+                selector: None,
+                label: None,
+                value: None,
+                key: None,
+                url: None,
+                rect: None,
+                a11y: None,
+                pace_hint: None,
+                metadata: Some(serde_json::json!({ "idleHold": true })),
+            },
+            FSceneActionEvent {
+                id: "wait-unflagged".to_string(),
+                timestamp_ms: 1200.0,
+                end_timestamp_ms: Some(3500.0),
+                action_type: FSceneActionType::Wait,
+                selector: None,
+                label: None,
+                value: None,
+                key: None,
+                url: None,
+                rect: None,
+                a11y: None,
+                pace_hint: None,
+                metadata: None,
+            },
+        ];
+        let cam_plain = CameraTimeline::solve(
+            1280,
+            720,
+            3500.0,
+            60.0,
+            &short_or_unflagged,
+            &[],
+            SpringConfig::default(),
+            true,
+        );
+        let vp_short = cam_plain.viewport_at(600.0, 1920, 1080);
+        let vp_unflagged = cam_plain.viewport_at(2400.0, 1920, 1080);
+        assert!(
+            (vp_short.zoom - 1.0).abs() < 1e-3 && (vp_unflagged.zoom - 1.0).abs() < 1e-3,
+            "expected no breathing zoom when hold <= 1500ms or idleHold is false, got short={}, unflagged={}",
+            vp_short.zoom,
+            vp_unflagged.zoom
+        );
+    }
+
+    #[test]
+    fn renders_role_colored_caption_without_panic_and_modifies_caption_band() {
+        let tmp = TempDir::new().unwrap();
+        let mut bundle = create_synthetic_bundle(&tmp);
+        if let Some(segs) = bundle.timeline.captions.get_mut("en-US") {
+            segs[0].speaker = Some("operator".to_string());
+            segs[0].speaker_color = Some("#10B981".to_string());
+        }
+
+        let mut brand = BrandKit::default();
+        brand.intro_slate.enabled = false;
+        brand.outro_slate.enabled = false;
+        brand.captions.enabled = true;
+
+        let mut cfg_with_cap = RenderSceneConfig {
+            aspect: RenderAspect::Landscape16x9,
+            fps: 4.0,
+            brand_kit: brand,
+            spring: SpringConfig::default(),
+            enable_camera_zoom: false,
+            caption_locale: Some("en-US".to_string()),
+        };
+
+        let compositor = crate::compositor::StudioCompositor::new(bundle.clone(), &cfg_with_cap);
+        let mut with_cap_bytes: Vec<u8> = Vec::new();
+        compositor
+            .render_streaming(&cfg_with_cap, |idx, rgba| {
+                if idx == 1 {
+                    with_cap_bytes = rgba.to_vec();
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        cfg_with_cap.brand_kit.captions.enabled = false;
+        let compositor_no_cap = crate::compositor::StudioCompositor::new(bundle, &cfg_with_cap);
+        let mut no_cap_bytes: Vec<u8> = Vec::new();
+        compositor_no_cap
+            .render_streaming(&cfg_with_cap, |idx, rgba| {
+                if idx == 1 {
+                    no_cap_bytes = rgba.to_vec();
+                }
+                Ok(())
+            })
+            .unwrap();
+
+        assert!(!with_cap_bytes.is_empty());
+        assert_ne!(
+            with_cap_bytes, no_cap_bytes,
+            "speaker-tagged caption did not visibly alter the rendered frame"
         );
     }
 }

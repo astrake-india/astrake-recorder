@@ -1,6 +1,8 @@
+import { execFile } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { promisify } from "node:util";
 import {
   type CaptureAdapter,
   type CaptureSessionConfig,
@@ -8,6 +10,7 @@ import {
   FSCENE_SCHEMA_VERSION,
   type FSceneActionEvent,
   type FSceneActionType,
+  type FSceneAudioTrack,
   type FSceneBundle,
   type FSceneCaptureStats,
   type FSceneDomSnapshot,
@@ -47,6 +50,7 @@ import { type BuiltinUiPresetName, type WebUiPreset, resolveUiPreset } from "./p
 export interface ChromiumLaunchOptions {
   headless?: boolean;
   deviceScaleFactor?: number;
+  captureAudio?: boolean;
 }
 
 export interface WebRecorderDiagnostics {
@@ -79,6 +83,9 @@ export interface StartWebRecordingOptions {
   pacing?: PacingProfile;
   pacingRules?: PacingRule[];
   headless?: boolean;
+  captureAudio?: boolean;
+  interceptSpeechSynthesis?: boolean;
+  ffmpegPath?: string;
 }
 
 export interface StartWebRecordingResult {
@@ -103,6 +110,7 @@ export interface StopWebRecordingResult {
 }
 
 export interface WebActionBase {
+  id?: string;
   pace?: keyof PacingPauseMap;
   paceOverride?: boolean;
   pauseAfter?: number;
@@ -112,6 +120,7 @@ export interface WebActionBase {
 
 export type WebRecorderAction =
   | (WebActionBase & { type: "wait"; ms?: number })
+  | (WebActionBase & { type: "waitForAudioIdle"; timeout?: number })
   | (WebActionBase & { type: "scroll"; x?: number; y?: number; smooth?: boolean })
   | (WebActionBase & { type: "click"; selector: string })
   | (WebActionBase & { type: "hover"; selector: string })
@@ -181,6 +190,9 @@ interface ActiveWebSession {
   pacingRules?: PacingRule[];
   telemetry: TelemetryCollector;
   target: FSceneTarget;
+  captureAudio: boolean;
+  interceptSpeechSynthesis: boolean;
+  ffmpegPath?: string;
 }
 
 /**
@@ -269,8 +281,8 @@ export class TelemetryCollector {
 
   recordAction(event: Omit<FSceneActionEvent, "id"> & { id?: string }): FSceneActionEvent {
     const built: FSceneActionEvent = {
-      id: event.id ?? `act_${++this.actionSeq}`,
       ...event,
+      id: event.id && event.id.trim().length > 0 ? event.id : `act_${++this.actionSeq}`,
     };
     this.actionEvents.push(built);
     return built;
@@ -336,6 +348,9 @@ export function resolveChromiumLaunchOptions(
     "--disable-renderer-priority",
     "--font-render-hinting=none",
   ];
+  if (options.captureAudio) {
+    args.push("--autoplay-policy=no-user-gesture-required");
+  }
   if (Number(deviceScaleFactor) > 1) {
     args.push(`--force-device-scale-factor=${Number(deviceScaleFactor)}`);
   }
@@ -644,6 +659,7 @@ function mapActionType(actionType: WebRecorderAction["type"]): FSceneActionType 
     case "datePicker":
       return "select";
     case "waitForSelector":
+    case "waitForAudioIdle":
       return "wait";
     case "assertVisible":
     case "assertUrl":
@@ -654,6 +670,21 @@ function mapActionType(actionType: WebRecorderAction["type"]): FSceneActionType 
     default:
       return actionType;
   }
+}
+
+const execFileAsync = promisify(execFile);
+
+function resolveCaptureFfmpegPath(explicit?: string): string {
+  if (explicit && fs.existsSync(explicit)) return explicit;
+  if (process.env.FFMPEG_PATH && fs.existsSync(process.env.FFMPEG_PATH)) {
+    return process.env.FFMPEG_PATH;
+  }
+  if (process.platform === "win32") {
+    const localAppData = process.env.LOCALAPPDATA || path.join(os.homedir(), "AppData", "Local");
+    const winWinget = path.join(localAppData, "Microsoft", "WinGet", "Links", "ffmpeg.exe");
+    if (fs.existsSync(winWinget)) return winWinget;
+  }
+  return explicit || process.env.FFMPEG_PATH || "ffmpeg";
 }
 
 function resolveBundleDir(outputDir: string, baseName: string): string {
@@ -735,7 +766,11 @@ export async function startRecording(
     pacing = PACING_PROFILE,
     pacingRules,
     headless,
+    captureAudio = false,
+    interceptSpeechSynthesis,
+    ffmpegPath,
   } = options;
+  const shouldInterceptSpeech = interceptSpeechSynthesis ?? captureAudio;
 
   const uiPreset = resolveUiPreset(uiPresetInput);
   const sessionId = `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
@@ -752,7 +787,8 @@ export async function startRecording(
   const viewport: FSceneViewport = { width: vw, height: vh, deviceScaleFactor };
 
   const ownsBrowser = !browser;
-  const activeBrowser = browser || (await launchRecorderBrowser({ headless, deviceScaleFactor }));
+  const activeBrowser =
+    browser || (await launchRecorderBrowser({ headless, deviceScaleFactor, captureAudio }));
 
   const context = await activeBrowser.newContext({
     viewport: { width: vw, height: vh },
@@ -906,6 +942,279 @@ export async function startRecording(
     }, isMobile);
   }
 
+  if (captureAudio || shouldInterceptSpeech) {
+    await context.addInitScript(
+      ({ enableAudioTap, enableSpeechHook }) => {
+        const w = window as unknown as Record<string, unknown>;
+        const state = {
+          activeMediaCount: 0,
+          activeOscillators: 0,
+          activeSpeechCount: 0,
+          lastAudioAtMs: 0,
+          speechEvents: [] as Array<{
+            id: string;
+            text: string;
+            lang: string;
+            rate: number;
+            wallMs: number;
+          }>,
+          recorderStartWallMs: 0,
+          recordingMimeType: "",
+        };
+        w.__astrakeAudioState = state;
+        w.__astrakeIsAudioIdle = () =>
+          state.activeMediaCount <= 0 &&
+          state.activeOscillators <= 0 &&
+          state.activeSpeechCount <= 0 &&
+          (state.lastAudioAtMs === 0 || Date.now() - state.lastAudioAtMs > 180);
+
+        let masterCtx: AudioContext | null = null;
+        let masterDest: MediaStreamAudioDestinationNode | null = null;
+        let recorder: MediaRecorder | null = null;
+        const chunks: Blob[] = [];
+        const ctxDestMap = new WeakMap<BaseAudioContext, MediaStreamAudioDestinationNode>();
+        const hookedMedia = new WeakSet<HTMLMediaElement>();
+
+        const ensureMasterRecorder = (): {
+          ctx: AudioContext;
+          dest: MediaStreamAudioDestinationNode;
+        } | null => {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+          if (!AudioCtx || typeof MediaRecorder === "undefined") return null;
+          if (!masterCtx) {
+            masterCtx = new AudioCtx();
+            masterDest = masterCtx.createMediaStreamDestination();
+            // Keep silent carrier so MediaRecorder continuously timestamps packets while active
+            const silentOsc = masterCtx.createOscillator();
+            (silentOsc as unknown as { __astrakeInternal?: boolean }).__astrakeInternal = true;
+            const silentGain = masterCtx.createGain();
+            silentGain.gain.value = 0;
+            silentOsc.connect(silentGain);
+            silentGain.connect(masterDest);
+            silentOsc.start();
+            if (masterCtx.state === "suspended") {
+              void masterCtx.resume().catch(() => {});
+            }
+            const candidates = ["audio/webm;codecs=opus", "audio/webm", "audio/ogg;codecs=opus"];
+            const chosenMime = candidates.find((m) => MediaRecorder.isTypeSupported(m)) ?? "";
+            state.recordingMimeType = chosenMime || "audio/webm";
+            recorder = chosenMime
+              ? new MediaRecorder(masterDest.stream, { mimeType: chosenMime })
+              : new MediaRecorder(masterDest.stream);
+            recorder.ondataavailable = (ev) => {
+              if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+            };
+            state.recorderStartWallMs = Date.now();
+            recorder.start(100);
+          } else if (masterCtx.state === "suspended") {
+            void masterCtx.resume().catch(() => {});
+          }
+          return masterDest ? { ctx: masterCtx, dest: masterDest } : null;
+        };
+
+        if (enableAudioTap) {
+          const origConnect = AudioNode.prototype.connect;
+          const connectNode = origConnect as unknown as (
+            this: AudioNode,
+            dest: AudioNode,
+          ) => AudioNode;
+          AudioNode.prototype.connect = function (
+            this: AudioNode,
+            destNode: unknown,
+            ...rest: unknown[]
+          ): unknown {
+            const ret = origConnect.apply(this, [destNode, ...rest] as Parameters<
+              typeof origConnect
+            >);
+            try {
+              const ctx = this.context;
+              if (ctx && destNode === ctx.destination) {
+                const master = ensureMasterRecorder();
+                if (master) {
+                  state.lastAudioAtMs = Date.now();
+                  if (ctx === master.ctx) {
+                    connectNode.call(this, master.dest);
+                  } else {
+                    let subDest = ctxDestMap.get(ctx);
+                    if (!subDest && "createMediaStreamDestination" in ctx) {
+                      subDest = (ctx as AudioContext).createMediaStreamDestination();
+                      ctxDestMap.set(ctx, subDest);
+                      const bridged = master.ctx.createMediaStreamSource(subDest.stream);
+                      connectNode.call(bridged, master.dest);
+                    }
+                    if (subDest) {
+                      connectNode.call(this, subDest);
+                    }
+                  }
+                }
+              }
+            } catch {
+              // Ignore cross-context or disposed node errors
+            }
+            return ret;
+          } as typeof AudioNode.prototype.connect;
+
+          const hookScheduleProto = (proto: unknown) => {
+            const p = proto as { start?: (...a: number[]) => void } | undefined;
+            if (!p?.start) return;
+            const origStart = p.start;
+            p.start = function (this: AudioScheduledSourceNode, ...args: number[]) {
+              if ((this as unknown as { __astrakeInternal?: boolean }).__astrakeInternal) {
+                return origStart.apply(this, args);
+              }
+              state.activeOscillators++;
+              state.lastAudioAtMs = Date.now();
+              let done = false;
+              const finish = () => {
+                if (done) return;
+                done = true;
+                state.activeOscillators = Math.max(0, state.activeOscillators - 1);
+                state.lastAudioAtMs = Date.now();
+              };
+              this.addEventListener?.("ended", finish, { once: true });
+              const res = origStart.apply(this, args);
+              const stopArg = typeof args[2] === "number" ? args[2] : undefined;
+              if (stopArg && stopArg > 0) {
+                setTimeout(finish, Math.round(stopArg * 1000) + 60);
+              }
+              return res;
+            };
+          };
+          hookScheduleProto(window.OscillatorNode?.prototype);
+          hookScheduleProto(window.AudioBufferSourceNode?.prototype);
+
+          const origPlay = HTMLMediaElement.prototype.play;
+          HTMLMediaElement.prototype.play = function (this: HTMLMediaElement) {
+            state.activeMediaCount++;
+            state.lastAudioAtMs = Date.now();
+            if (!hookedMedia.has(this)) {
+              hookedMedia.add(this);
+              const markDone = () => {
+                state.activeMediaCount = Math.max(0, state.activeMediaCount - 1);
+                state.lastAudioAtMs = Date.now();
+              };
+              this.addEventListener("ended", markDone);
+              this.addEventListener("pause", markDone);
+              try {
+                const master = ensureMasterRecorder();
+                const mediaCap = this as HTMLMediaElement & {
+                  captureStream?: () => MediaStream;
+                  mozCaptureStream?: () => MediaStream;
+                };
+                const stream = mediaCap.captureStream?.() ?? mediaCap.mozCaptureStream?.();
+                if (master && stream && stream.getAudioTracks().length > 0) {
+                  const src = master.ctx.createMediaStreamSource(stream);
+                  src.connect(master.dest);
+                }
+              } catch {
+                // Ignore tainted cross-origin media elements
+              }
+            }
+            return origPlay.apply(this);
+          };
+        }
+
+        if (enableSpeechHook && "speechSynthesis" in window && window.speechSynthesis) {
+          let speechSeq = 0;
+          const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
+          const synth = window.speechSynthesis;
+          const origCancel = synth.cancel.bind(synth);
+          synth.speak = (utterance: SpeechSynthesisUtterance) => {
+            const text = String(utterance?.text ?? "").trim();
+            if (!text) return;
+            const rate = Math.max(0.25, Math.min(4, Number(utterance.rate || 1)));
+            const wallMs = Date.now();
+            const id = `app_speech_${++speechSeq}`;
+            state.speechEvents.push({
+              id,
+              text,
+              lang: String(utterance.lang || navigator.language || "en-US"),
+              rate,
+              wallMs,
+            });
+            state.activeSpeechCount++;
+            state.lastAudioAtMs = wallMs;
+            const words = Math.max(1, text.split(/\s+/).length);
+            const estMs = Math.max(250, Math.round((words * 320) / rate));
+            const t1 = setTimeout(() => {
+              pendingTimers.delete(t1);
+              try {
+                utterance.onstart?.(new Event("start") as unknown as SpeechSynthesisEvent);
+              } catch {
+                // Ignore handler errors
+              }
+            }, 10);
+            const t2 = setTimeout(() => {
+              pendingTimers.delete(t2);
+              state.activeSpeechCount = Math.max(0, state.activeSpeechCount - 1);
+              state.lastAudioAtMs = Date.now();
+              try {
+                utterance.onend?.(new Event("end") as unknown as SpeechSynthesisEvent);
+              } catch {
+                // Ignore handler errors
+              }
+            }, estMs);
+            pendingTimers.add(t1);
+            pendingTimers.add(t2);
+          };
+          synth.cancel = () => {
+            for (const t of pendingTimers) clearTimeout(t);
+            pendingTimers.clear();
+            state.activeSpeechCount = 0;
+            origCancel();
+          };
+        }
+
+        w.__astrakeFlushCapturedAudio = async () => {
+          let base64 = "";
+          if (recorder && recorder.state !== "inactive") {
+            await new Promise<void>((resolve) => {
+              const timeout = setTimeout(resolve, 1500);
+              recorder?.addEventListener(
+                "stop",
+                () => {
+                  clearTimeout(timeout);
+                  resolve();
+                },
+                { once: true },
+              );
+              try {
+                recorder?.stop();
+              } catch {
+                clearTimeout(timeout);
+                resolve();
+              }
+            });
+          }
+          if (chunks.length > 0) {
+            const blob = new Blob(chunks, { type: state.recordingMimeType || "audio/webm" });
+            const buf = new Uint8Array(await blob.arrayBuffer());
+            if (buf.byteLength > 0) {
+              const parts: string[] = [];
+              const step = 0x8000;
+              for (let i = 0; i < buf.length; i += step) {
+                parts.push(String.fromCharCode(...buf.subarray(i, i + step)));
+              }
+              base64 = btoa(parts.join(""));
+            }
+          }
+          if (masterCtx) {
+            await masterCtx.close().catch(() => {});
+          }
+          return {
+            mimeType: state.recordingMimeType || "audio/webm",
+            base64,
+            recorderStartWallMs: state.recorderStartWallMs,
+            speechEvents: state.speechEvents,
+          };
+        };
+      },
+      { enableAudioTap: captureAudio, enableSpeechHook: shouldInterceptSpeech },
+    );
+  }
+
   const diagnostics: WebRecorderDiagnostics = {
     pageErrors: [],
     consoleErrors: [],
@@ -1015,6 +1324,9 @@ export async function startRecording(
       pacingRules,
       telemetry,
       target,
+      captureAudio,
+      interceptSpeechSynthesis: shouldInterceptSpeech,
+      ffmpegPath,
     });
   } catch (err) {
     telemetry.stop();
@@ -1721,6 +2033,22 @@ export async function interactWithPage(
         results.push("evaluated script");
         break;
       }
+
+      case "waitForAudioIdle": {
+        await page
+          .waitForFunction(
+            () =>
+              (window as { __astrakeIsAudioIdle?: () => boolean }).__astrakeIsAudioIdle?.() !==
+              false,
+            undefined,
+            { timeout: action.timeout || 15000 },
+          )
+          .catch(() => {});
+        pauseMs = 200;
+        await page.waitForTimeout(pauseMs);
+        results.push("waited for audio idle");
+        break;
+      }
     }
 
     if (pauseMs > 0) {
@@ -1733,11 +2061,21 @@ export async function interactWithPage(
     const metadata: Record<string, unknown> = {
       originalActionType: action.type,
     };
+    if (
+      (action.type === "wait" || action.type === "waitForAudioIdle") &&
+      endTimestampMs - timestampMs > 1500
+    ) {
+      metadata.idleHold = true;
+    }
+    if (action.id) {
+      metadata.actionId = action.id;
+    }
     if (action.zoom !== undefined) {
       metadata.zoom = action.zoom;
     }
 
     telemetry.recordAction({
+      id: action.id,
       timestampMs,
       endTimestampMs,
       type: mapActionType(action.type),
@@ -1782,6 +2120,7 @@ export async function stopRecording(sessionId: string): Promise<StopWebRecording
     page,
     cdpRecorder,
     bundleDir,
+    startedAt,
     viewport,
     diagnostics,
     strict,
@@ -1789,6 +2128,9 @@ export async function stopRecording(sessionId: string): Promise<StopWebRecording
     pacing,
     telemetry,
     target,
+    captureAudio,
+    interceptSpeechSynthesis,
+    ffmpegPath,
   } = session;
   activeSessions.delete(sessionId);
 
@@ -1801,6 +2143,44 @@ export async function stopRecording(sessionId: string): Promise<StopWebRecording
   const extraClosingMs = Math.max(0, pacing.pause.closing - (lastPauseMs || 0));
   if (extraClosingMs > 0) {
     await page.waitForTimeout(extraClosingMs).catch(() => {});
+  }
+
+  let capturedAudioPayload:
+    | {
+        mimeType?: string;
+        base64?: string;
+        recorderStartWallMs?: number;
+        speechEvents?: Array<{
+          id: string;
+          text: string;
+          lang: string;
+          rate: number;
+          wallMs: number;
+        }>;
+      }
+    | null
+    | undefined = null;
+  if (captureAudio || interceptSpeechSynthesis) {
+    capturedAudioPayload = await page
+      .evaluate(() =>
+        (
+          window as {
+            __astrakeFlushCapturedAudio?: () => Promise<{
+              mimeType?: string;
+              base64?: string;
+              recorderStartWallMs?: number;
+              speechEvents?: Array<{
+                id: string;
+                text: string;
+                lang: string;
+                rate: number;
+                wallMs: number;
+              }>;
+            }>;
+          }
+        ).__astrakeFlushCapturedAudio?.(),
+      )
+      .catch(() => null);
   }
 
   telemetry.stop();
@@ -1819,6 +2199,72 @@ export async function stopRecording(sessionId: string): Promise<StopWebRecording
     }
   }
 
+  if (capturedAudioPayload?.speechEvents) {
+    for (const ev of capturedAudioPayload.speechEvents) {
+      telemetry.recordAction({
+        id: ev.id,
+        timestampMs: Math.max(0, ev.wallMs - startedAt),
+        type: "custom",
+        label: ev.text,
+        metadata: {
+          originalActionType: "app-speech",
+          text: ev.text,
+          lang: ev.lang,
+          rate: ev.rate,
+        },
+      });
+    }
+  }
+
+  const audioTracks: FSceneAudioTrack[] = [];
+  if (captureAudio && capturedAudioPayload?.base64) {
+    const rawBytes = Buffer.from(capturedAudioPayload.base64, "base64");
+    if (rawBytes.byteLength > 0) {
+      const audioDir = path.join(bundleDir, "audio");
+      fs.mkdirSync(audioDir, { recursive: true });
+      const tmpExt = (capturedAudioPayload.mimeType || "").includes("ogg") ? "ogg" : "webm";
+      const tmpRawPath = path.join(audioDir, `app-audio-raw.${tmpExt}`);
+      const wavPath = path.join(audioDir, "app-audio.wav");
+      fs.writeFileSync(tmpRawPath, rawBytes);
+      const ffmpegBin = resolveCaptureFfmpegPath(ffmpegPath);
+      await execFileAsync(ffmpegBin, [
+        "-v",
+        "error",
+        "-y",
+        "-i",
+        tmpRawPath,
+        "-ar",
+        "48000",
+        "-ac",
+        "2",
+        "-c:a",
+        "pcm_s16le",
+        wavPath,
+      ]);
+      fs.rmSync(tmpRawPath, { force: true });
+      const wavSize = fs.existsSync(wavPath) ? fs.statSync(wavPath).size : 0;
+      const pcmDurationMs =
+        wavSize > 44 ? Math.round(((wavSize - 44) / (48000 * 2 * 2)) * 1000 * 100) / 100 : 0;
+      const startMs =
+        capturedAudioPayload.recorderStartWallMs && capturedAudioPayload.recorderStartWallMs > 0
+          ? Math.max(
+              0,
+              Math.round((capturedAudioPayload.recorderStartWallMs - startedAt) * 100) / 100,
+            )
+          : 0;
+      audioTracks.push({
+        id: "app-audio",
+        kind: "system",
+        path: "audio/app-audio.wav",
+        format: "wav",
+        sampleRateHz: 48000,
+        channels: 2,
+        durationMs: pcmDurationMs,
+        startMs,
+      });
+    }
+  }
+
   const timeline = telemetry.buildTimeline();
   const manifest = parseFSceneManifest({
     schemaVersion: FSCENE_SCHEMA_VERSION,
@@ -1832,7 +2278,7 @@ export async function stopRecording(sessionId: string): Promise<StopWebRecording
     frames: rec.frames,
     tracks: {
       timeline: "timeline.json",
-      audio: [],
+      audio: audioTracks,
       captions: [],
     },
     captureStats: rec.stats,

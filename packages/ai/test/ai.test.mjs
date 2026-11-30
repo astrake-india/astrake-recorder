@@ -14,6 +14,10 @@ import {
   AI_VERSION,
   AiProviderRegistry,
   CURATED_MODEL_MANIFEST,
+  GeminiTtsProvider,
+  KOKORO_STARTER_VOICES,
+  KOKORO_VOICE_IDS,
+  LocalKokoroTtsProvider,
   ModelManager,
   applyGlossaryOverrides,
   buildBrandKitCaptionTrack,
@@ -26,6 +30,7 @@ import {
   loadLocaleFromDir,
   resolveLocalizedCues,
   resolveModelsDir,
+  validateTtsLocale,
   writeCaptionArtifacts,
 } from "../dist/index.js";
 
@@ -321,6 +326,48 @@ describe("@astrake/recorder-ai", () => {
 
       const registry = new AiProviderRegistry();
       assert.throws(() => registry.getTts());
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it("validates TTS locales cleanly, exposes 55 Kokoro voices, and pulls individual voices", async () => {
+    assert.equal(KOKORO_VOICE_IDS.length, 55);
+    assert.equal(KOKORO_STARTER_VOICES.length, 6);
+
+    const kokoro = new LocalKokoroTtsProvider();
+    assert.equal(validateTtsLocale(kokoro, "en-US").supported, true);
+    assert.throws(() => validateTtsLocale(kokoro, "en-IN"), /does not support locale "en-IN"/i);
+    assert.equal(validateTtsLocale(kokoro, "en-IN", { allowFallback: true }).supported, false);
+
+    const gemini = new GeminiTtsProvider({ apiKey: "test-key" });
+    assert.equal(validateTtsLocale(gemini, "en-IN").supported, true);
+
+    const tmpDir = await mkdtemp(join(tmpdir(), "astrake-ai-voice-pull-"));
+    try {
+      const fakeVoiceBytes = new Uint8Array(2048);
+      fakeVoiceBytes.fill(7);
+      const manager = new ModelManager({
+        modelsDir: tmpDir,
+        fetchFn: async (url) => {
+          if (String(url).endsWith("/am_adam.bin")) {
+            return new Response(fakeVoiceBytes, { status: 200 });
+          }
+          return new Response("Not Found", { status: 404 });
+        },
+      });
+      const firstPull = await manager.pullKokoroVoice("am_adam");
+      assert.equal(firstPull.cached, false);
+      assert.equal(firstPull.downloadedBytes, 2048);
+
+      const secondPull = await manager.pullKokoroVoice("am_adam");
+      assert.equal(secondPull.cached, true);
+      assert.equal(secondPull.downloadedBytes, 0);
+
+      await assert.rejects(
+        () => manager.pullKokoroVoice("non_existent_voice"),
+        /Unknown Kokoro voice/,
+      );
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

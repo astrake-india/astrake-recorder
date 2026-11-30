@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import {
   FSCENE_SCHEMA_VERSION,
+  type FSceneAudioTrack,
   type FSceneCaptureStats,
   type FSceneFrameEntry,
   type FSceneFrameFormat,
@@ -230,6 +231,7 @@ export function writeCdpManifest(params: {
   nominalFps: number;
   frames: FSceneFrameEntry[];
   captureStats: FSceneCaptureStats;
+  audioTracks?: FSceneAudioTrack[];
 }): { manifest: FSceneManifest; manifestPath: string } {
   const manifest = parseFSceneManifest({
     schemaVersion: FSCENE_SCHEMA_VERSION,
@@ -243,7 +245,7 @@ export function writeCdpManifest(params: {
     frames: params.frames,
     tracks: {
       timeline: "timeline.json",
-      audio: [],
+      audio: params.audioTracks ?? [],
       captions: [],
     },
     captureStats: params.captureStats,

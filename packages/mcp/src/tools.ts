@@ -912,6 +912,7 @@ export function registerRecorderMcpTools(
         draft: z.boolean().optional().default(false),
         noVoice: z.boolean().optional().default(false),
         noCaptions: z.boolean().optional().default(false),
+        allowLocaleFallback: z.boolean().optional().default(false),
         emitFormats: z.array(z.enum(["sop", "interactive", "scorm"])).optional(),
       },
     },
@@ -924,6 +925,7 @@ export function registerRecorderMcpTools(
           draft: args.draft,
           noVoice: args.noVoice,
           noCaptions: args.noCaptions,
+          allowLocaleFallback: args.allowLocaleFallback,
           emitFormats: args.emitFormats,
         });
         return jsonContent({ status: "rendered", ...res });
@@ -938,7 +940,7 @@ export function registerRecorderMcpTools(
     "studio_qa",
     {
       description:
-        "Run the 10-check automated studio QA gate (dimensions, fps, audio, A/V sync, duration cap, loudness, true peak, black frames, motion liveliness, DOM layout/contrast) and export contact.jpg + opening.jpg.",
+        "Run the 11-check automated studio QA gate (dimensions, fps, audio, A/V sync, duration cap, loudness, true peak, black frames, motion liveliness, DOM layout/contrast, narration overlap) and export contact.jpg + opening.jpg.",
       inputSchema: {
         projectDir: z.string(),
         videoPath: z.string().optional(),

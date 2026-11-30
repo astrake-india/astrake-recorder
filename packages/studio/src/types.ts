@@ -48,8 +48,20 @@ export const StudioSceneVisualSchema = z.object({
   traceZip: z.string().optional(),
   actionsJson: z.string().optional(),
   cameraZoom: z.boolean().optional(),
+  captureAudio: z.boolean().optional(),
 });
 export type StudioSceneVisual = z.infer<typeof StudioSceneVisualSchema>;
+
+export const StudioNarrationTurnSchema = z.object({
+  id: z.string().min(1),
+  sceneId: z.string().min(1),
+  speaker: z.string().default("narrator"),
+  anchorKind: z.enum(["scene", "offset", "action", "after"]).default("scene"),
+  offsetSec: z.number().default(0),
+  actionId: z.string().optional(),
+  text: z.string().min(1),
+});
+export type StudioNarrationTurn = z.infer<typeof StudioNarrationTurnSchema>;
 
 export const StudioSceneSpecSchema = z.object({
   id: z.string().min(1),
@@ -59,6 +71,7 @@ export const StudioSceneSpecSchema = z.object({
   visual: StudioSceneVisualSchema,
   note: z.string().default(""),
   narrationText: z.string().default(""),
+  turns: z.array(StudioNarrationTurnSchema).default([]),
 });
 export type StudioSceneSpec = z.infer<typeof StudioSceneSpecSchema>;
 
@@ -83,8 +96,11 @@ export const StudioProjectSpecSchema = z.object({
   maxDurationSec: z.number().positive().default(120),
   fps: z.number().positive().default(30),
   voice: z.string().default("kokoro:af_heart"),
+  voices: z.record(z.string(), z.string()).default({}),
   voiceSpeed: z.number().min(0.5).max(2).default(1),
   locale: z.string().default("en-US"),
+  allowLocaleFallback: z.boolean().default(false),
+  pronunciations: z.record(z.string(), z.string()).default({}),
   captions: z.enum(["auto", "on", "off"]).default("auto"),
   music: z.string().default("synth:clean"),
   musicLevelDb: z.number().default(-19),

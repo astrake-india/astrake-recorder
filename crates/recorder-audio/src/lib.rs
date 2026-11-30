@@ -10,13 +10,13 @@ pub mod wav;
 
 pub use asr::{force_align_energy_phonemes, AsrResult, MoonshineAsrConfig, MoonshineAsrEngine};
 pub use dsp::{
-    db_to_linear, measure_integrated_lufs, mix_narration_and_bgm, normalize_lufs, resample_audio,
-    AudioMixConfig, MixedAudioResult, NarrationCueAudio, SpeechWindow, DEFAULT_BGM_DUCK_DB,
-    DEFAULT_TARGET_LUFS,
+    db_to_linear, measure_integrated_lufs, measure_loudness_and_true_peak, mix_narration_and_bgm,
+    normalize_lufs, resample_audio, AudioMixConfig, MixedAudioResult, NarrationCueAudio,
+    SpeechWindow, DEFAULT_BGM_DUCK_DB, DEFAULT_TARGET_LUFS, DEFAULT_TRUE_PEAK_CEILING_DB,
 };
 pub use error::AudioError;
 pub use ort_runtime::{default_models_dir, resolve_ort_dylib_path};
-pub use phonemizer::{PermissivePhonemizer, PhonemeResult, WordPhonemes};
+pub use phonemizer::{PermissivePhonemizer, PhonemeResult, WordPhonemes, KOKORO_V1_VOCAB_PAIRS};
 pub use planner::{
     plan_idle_hold_stretch, RemappedActionTimestamp, RemappedNarrationCue, TimeStretchPlan,
     TimelineSegment, TimelineSegmentKind,
@@ -25,7 +25,10 @@ pub use sfx::{
     parse_ambient_mood, parse_sfx_kind, synthesize_ambient_bed, synthesize_sfx,
     synthesize_sfx_track, AmbientMood, SfxCueInput, SfxKind, SFX_DEFAULT_SAMPLE_RATE_HZ,
 };
-pub use tts::{KokoroOnnxEngine, KokoroTtsConfig, TtsSynthesisOutput, KOKORO_SAMPLE_RATE_HZ};
+pub use tts::{
+    split_text_for_kokoro, KokoroOnnxEngine, KokoroTtsConfig, TtsSynthesisOutput,
+    KOKORO_MAX_CHUNK_TOKENS, KOKORO_SAMPLE_RATE_HZ,
+};
 pub use wav::{
     decode_audio_bytes, decode_audio_file, encode_wav_pcm16_bytes, read_wav_bytes,
     write_wav_pcm16, AudioBuffer,
@@ -142,6 +145,8 @@ mod tests {
                 start_ms: 1000.0,
                 audio: silent_speech,
                 gain_db: 0.0,
+                ducks_bgm: true,
+                role: Some("speech".to_string()),
             }],
             Some(&bgm),
             &AudioMixConfig {
@@ -165,6 +170,8 @@ mod tests {
                 start_ms: 1000.0,
                 audio: speech,
                 gain_db: 0.0,
+                ducks_bgm: true,
+                role: Some("speech".to_string()),
             }],
             Some(&bgm),
             &AudioMixConfig {
@@ -179,7 +186,123 @@ mod tests {
             "expected -14.0 LUFS, got {:.2}",
             full_mix.integrated_lufs
         );
-        assert!(full_mix.audio.peak_linear() <= 0.996);
+        assert!(full_mix.true_peak_dbfs <= -1.1);
+        assert!(full_mix.audio.peak_linear() <= 0.88);
+    }
+
+    #[test]
+    fn kokoro_vocab_ids_and_token_splitting_match_official_spec() {
+        let mut g2p = PermissivePhonemizer::new();
+        assert_eq!(g2p.vocab_id(" "), Some(16));
+        assert_eq!(g2p.vocab_id("A"), Some(24));
+        assert_eq!(g2p.vocab_id("a"), Some(43));
+        assert_eq!(g2p.vocab_id("b"), Some(44));
+        assert_eq!(g2p.vocab_id("d"), Some(46));
+        assert_eq!(g2p.vocab_id("i"), Some(51));
+        assert_eq!(g2p.vocab_id("k"), Some(53));
+        assert_eq!(g2p.vocab_id("s"), Some(61));
+        assert_eq!(g2p.vocab_id("t"), Some(62));
+        assert_eq!(g2p.vocab_id("ə"), Some(83));
+        assert_eq!(g2p.vocab_id("ɹ"), Some(123));
+        assert_eq!(g2p.vocab_id("ˈ"), Some(156));
+        assert_eq!(g2p.vocab_id("ː"), Some(158));
+        // Synthetic multi-codepoint tokens must never exist and unknown chars must return None.
+        assert_eq!(g2p.vocab_id("iː"), None);
+        assert_eq!(g2p.vocab_id("uː"), None);
+        assert_eq!(g2p.vocab_id("★"), None);
+
+        // Long vowels must split cleanly into vowel + 158 ("ː") rather than fake tokens.
+        let res = g2p.phonemize("see", "en-US");
+        assert!(res.tokens.contains(&"i".to_string()));
+        assert!(res.tokens.contains(&"ː".to_string()));
+        assert!(!res.tokens.contains(&"iː".to_string()));
+        assert!(res.token_ids.contains(&51));
+        assert!(res.token_ids.contains(&158));
+
+        // Currency/numbers + pronunciation overrides + long sentence chunking (>450 tokens).
+        g2p.set_pronunciation_overrides(HashMap::from([(
+            "gstin".to_string(),
+            "G S T I N".to_string(),
+        )]));
+        let invoice = g2p.phonemize("GSTIN total ₹24,960", "en-US");
+        let spoken_words: Vec<String> = invoice
+            .words
+            .iter()
+            .map(|w| w.word.to_ascii_lowercase())
+            .collect();
+        assert!(spoken_words.contains(&"twenty".to_string()));
+        assert!(spoken_words.contains(&"rupees".to_string()));
+
+        let long_text = vec!["Click New Project and approve invoice total.".to_string(); 16].join(" ");
+        let chunks = split_text_for_kokoro(&g2p, &long_text, "en-US", KOKORO_MAX_CHUNK_TOKENS);
+        assert!(chunks.len() >= 2);
+        for c in chunks {
+            assert!(g2p.phonemize(&c, "en-US").token_ids.len() <= KOKORO_MAX_CHUNK_TOKENS + 2);
+        }
+    }
+
+    #[test]
+    fn oversampled_true_peak_limiter_and_non_ducking_sfx_bus() {
+        // Construct sharp Nyquist impulses atop low RMS sine to trigger inter-sample overshoot.
+        let sr = 48_000_u32;
+        let frames = (sr as usize) * 2;
+        let mut samples = Vec::with_capacity(frames * 2);
+        for f in 0..frames {
+            let mut v = 0.08 * (TAU * 220.0 * (f as f32 / sr as f32)).sin();
+            if f % 4800 == 1200 {
+                v = 0.99;
+            }
+            samples.push(v);
+            samples.push(v);
+        }
+        let plosive = AudioBuffer::new(samples, sr, 2).unwrap();
+        let (limited, lufs) = normalize_lufs(&plosive, -14.0, DEFAULT_TRUE_PEAK_CEILING_DB).unwrap();
+        let (_measured_lufs, measured_tp) = measure_loudness_and_true_peak(&limited).unwrap();
+        assert!(
+            measured_tp <= -1.1,
+            "expected true peak <= -1.1 dBTP, got {measured_tp:.2} dBTP"
+        );
+        assert!(
+            (lufs - (-14.0)).abs() < 0.8,
+            "expected LUFS near -14.0, got {lufs:.2}"
+        );
+
+        // Full-duration non-ducking SFX bus must NOT duck BGM outside real speech windows.
+        let bgm = sine_wave(220.0, 0.25, 3000.0, 48_000, 2);
+        let silent_sfx = AudioBuffer::silence(3000.0, 48_000, 2).unwrap();
+        let speech = AudioBuffer::silence(600.0, 48_000, 1).unwrap();
+        let mixed = mix_narration_and_bgm(
+            &[
+                NarrationCueAudio {
+                    id: "sfx-master".to_string(),
+                    start_ms: 0.0,
+                    audio: silent_sfx,
+                    gain_db: 0.0,
+                    ducks_bgm: false,
+                    role: Some("sfx".to_string()),
+                },
+                NarrationCueAudio {
+                    id: "turn-1".to_string(),
+                    start_ms: 1500.0,
+                    audio: speech,
+                    gain_db: 0.0,
+                    ducks_bgm: true,
+                    role: Some("speech".to_string()),
+                },
+            ],
+            Some(&bgm),
+            &AudioMixConfig::default(),
+        )
+        .unwrap();
+
+        assert_eq!(mixed.speech_windows.len(), 1);
+        assert_eq!(mixed.speech_windows[0].id, "turn-1");
+        let idle_db = mixed.audio.rms_db_in_window(200.0, 1000.0);
+        let ducked_db = mixed.audio.rms_db_in_window(1650.0, 1950.0);
+        assert!(
+            idle_db - ducked_db > 15.0,
+            "expected BGM un-ducked outside turn-1 (idle={idle_db:.2}, ducked={ducked_db:.2})"
+        );
     }
 
     #[test]
@@ -320,5 +443,105 @@ mod tests {
 
         let stretched_tl = plan.apply_to_timeline(&timeline);
         assert!((stretched_tl.action_events[1].timestamp_ms - 3100.0).abs() < 0.01);
+    }
+
+    fn word_error_rate(reference: &str, hypothesis: &str) -> f64 {
+        let norm = |s: &str| -> Vec<String> {
+            s.split(|c: char| !c.is_alphanumeric())
+                .filter(|w| !w.is_empty())
+                .map(|w| w.to_ascii_lowercase())
+                .collect()
+        };
+        let r = norm(reference);
+        let h = norm(hypothesis);
+        if r.is_empty() {
+            return if h.is_empty() { 0.0 } else { 1.0 };
+        }
+        let mut dp = vec![vec![0usize; h.len() + 1]; r.len() + 1];
+        for (i, row) in dp.iter_mut().enumerate() {
+            row[0] = i;
+        }
+        for (j, cell) in dp[0].iter_mut().enumerate() {
+            *cell = j;
+        }
+        for i in 1..=r.len() {
+            for j in 1..=h.len() {
+                let cost = if r[i - 1] == h[j - 1] { 0 } else { 1 };
+                dp[i][j] = (dp[i - 1][j] + 1)
+                    .min(dp[i][j - 1] + 1)
+                    .min(dp[i - 1][j - 1] + cost);
+            }
+        }
+        dp[r.len()][h.len()] as f64 / r.len() as f64
+    }
+
+    #[test]
+    fn live_kokoro_to_moonshine_wer_under_15_percent() {
+        let models_dir = crate::default_models_dir();
+        let kokoro_dir = models_dir.join("kokoro-82m-q8");
+        let moonshine_dir = models_dir.join("moonshine-base-en");
+        if !kokoro_dir.join("kokoro-v1.0.int8.onnx").exists()
+            || !kokoro_dir.join("tokenizer.json").exists()
+            || !kokoro_dir.join("us_gold.json").exists()
+            || !kokoro_dir.join("voices").join("af_heart.bin").exists()
+            || !moonshine_dir.join("encoder_model.onnx").exists()
+            || !moonshine_dir.join("decoder_model_merged.onnx").exists()
+            || !moonshine_dir.join("tokenizer.json").exists()
+        {
+            return;
+        }
+
+        let prompt = "Welcome to Astrake Recorder. Capture smooth sixty frame per second product demos with zero friction.";
+        let mut tts_heart = KokoroOnnxEngine::new(KokoroTtsConfig {
+            models_dir: Some(models_dir.clone()),
+            voice_id: "af_heart".to_string(),
+            allow_fallback: false,
+            ..KokoroTtsConfig::default()
+        })
+        .unwrap();
+        let out_heart = tts_heart.synthesize(prompt, "en-US").unwrap();
+        assert!(out_heart.used_onnx);
+        assert!(out_heart.audio.duration_ms() > 2500.0);
+
+        if kokoro_dir.join("voices").join("am_michael.bin").exists() {
+            let mut tts_michael = KokoroOnnxEngine::new(KokoroTtsConfig {
+                models_dir: Some(models_dir.clone()),
+                voice_id: "am_michael".to_string(),
+                allow_fallback: false,
+                ..KokoroTtsConfig::default()
+            })
+            .unwrap();
+            let out_michael = tts_michael.synthesize("Hello from operator.", "en-US").unwrap();
+            let out_heart_short = tts_heart.synthesize("Hello from operator.", "en-US").unwrap();
+            assert_ne!(
+                out_heart_short.audio.samples, out_michael.audio.samples,
+                "different voices must resolve distinct style vectors"
+            );
+        }
+
+        let mut asr = MoonshineAsrEngine::new(MoonshineAsrConfig {
+            encoder_model_path: Some(moonshine_dir.join("encoder_model.onnx")),
+            decoder_model_path: Some(moonshine_dir.join("decoder_model_merged.onnx")),
+            tokenizer_path: Some(moonshine_dir.join("tokenizer.json")),
+            allow_fallback: false,
+            ..MoonshineAsrConfig::default()
+        })
+        .unwrap();
+        let transcribed = asr.transcribe(&out_heart.audio).unwrap();
+        assert!(transcribed.used_onnx);
+        assert!(!transcribed.text.trim().is_empty());
+
+        let wer = word_error_rate(prompt, &transcribed.text);
+        eprintln!(
+            "Live Kokoro->Moonshine transcript: {:?} (WER: {:.2}%)",
+            transcribed.text,
+            wer * 100.0
+        );
+        assert!(
+            wer < 0.15,
+            "expected WER < 15%, got {:.2}% (transcript: {:?})",
+            wer * 100.0,
+            transcribed.text
+        );
     }
 }

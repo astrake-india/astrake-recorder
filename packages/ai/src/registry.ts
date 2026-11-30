@@ -1,6 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import type { FSceneCaptionSegment, FSceneWordTiming } from "@astrake/recorder-shared";
-import { ModelManager, resolveModelsDir } from "./models.js";
+import { KOKORO_VOICE_IDS, ModelManager, resolveModelsDir } from "./models.js";
 import type {
   AlignRequest,
   AsrProvider,
@@ -34,7 +34,6 @@ export class LocalKokoroTtsProvider implements TtsProvider {
     "pt-BR",
     "zh-CN",
     "it-IT",
-    "de-DE",
   ] as const;
 
   private readonly modelManager: ModelManager;
@@ -56,11 +55,15 @@ export class LocalKokoroTtsProvider implements TtsProvider {
     const voice = request.voice ?? "af_heart";
 
     if (this.nativeBridge?.synthesizeTts) {
+      if (KOKORO_VOICE_IDS.includes(voice)) {
+        await this.modelManager.pullKokoroVoice(voice).catch(() => {});
+      }
       const nativeOut = await this.nativeBridge.synthesizeTts({
         ...request,
         text: trimmed,
         voice,
         modelsDir: this.modelManager.modelsDir,
+        pronunciationOverrides: request.pronunciationOverrides,
       });
       if (request.outputPath) {
         await writeFile(request.outputPath, nativeOut.wavBytes);

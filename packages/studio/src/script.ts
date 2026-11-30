@@ -6,6 +6,7 @@ import {
   type StudioAudience,
   type StudioBeatKind,
   type StudioMode,
+  type StudioNarrationTurn,
   type StudioProjectSpec,
   StudioProjectSpecSchema,
   type StudioSceneSpec,
@@ -80,6 +81,7 @@ export function parseVisualDirective(rawInput: string): StudioSceneVisual {
         actionsJson: kv.actions ?? kv.script,
         label: kv.label ?? kv.title,
         cameraZoom: kv.zoom !== "false",
+        captureAudio: kv.audio === "true" || kv.audio === "1" || kv.captureaudio === "true",
       };
     }
     case "stage": {
@@ -262,6 +264,71 @@ function parseSoundLine(line: string): StudioSoundCue | null {
   };
 }
 
+function parseNarrationLine(line: string, index: number): StudioNarrationTurn | null {
+  const rawLine = line.replace(/^[-*]\s*/, "").trim();
+  const match = rawLine.match(
+    /^([A-Za-z0-9_-]+)(?:@(action:[^\s:\[]+|[^\s:\[]+))?(?:\s*\[([A-Za-z0-9_-]+)\])?\s*:\s*(.+)$/,
+  );
+  if (!match) return null;
+
+  const sceneId = (match[1] ?? "").trim();
+  const anchorRaw = (match[2] ?? "").trim();
+  const speaker = (match[3] ?? "narrator").trim().toLowerCase() || "narrator";
+  const text = (match[4] ?? "").trim();
+  if (!sceneId || !text) return null;
+
+  let anchorKind: StudioNarrationTurn["anchorKind"] = "scene";
+  let offsetSec = 0;
+  let actionId: string | undefined;
+
+  if (anchorRaw) {
+    if (anchorRaw.toLowerCase().startsWith("action:")) {
+      anchorKind = "action";
+      const rest = anchorRaw.slice("action:".length);
+      const offMatch = rest.match(/^(.+?)([+-]\d+(?:\.\d+)?)s?$/i);
+      if (offMatch?.[1]) {
+        actionId = offMatch[1].trim();
+        offsetSec = Number(offMatch[2] ?? "0") || 0;
+      } else {
+        actionId = rest.trim();
+      }
+    } else if (anchorRaw.toLowerCase().startsWith("after")) {
+      anchorKind = "after";
+      const offMatch = anchorRaw.match(/^after([+-]\d+(?:\.\d+)?)s?$/i);
+      offsetSec = offMatch?.[1] ? Number(offMatch[1]) || 0 : 0;
+    } else {
+      anchorKind = "offset";
+      offsetSec = Number(anchorRaw.replace(/s$/i, "")) || 0;
+    }
+  }
+
+  return {
+    id: `${sceneId}-t${index}`,
+    sceneId,
+    speaker,
+    anchorKind,
+    offsetSec,
+    actionId,
+    text,
+  };
+}
+
+function parseVoicesHeader(raw: string | undefined): Record<string, string> {
+  if (!raw) return {};
+  const voices: Record<string, string> = {};
+  for (const part of raw.split(/\s*,\s*/)) {
+    const eq = part.indexOf("=");
+    if (eq > 0) {
+      const role = part.slice(0, eq).trim().toLowerCase();
+      const spec = part.slice(eq + 1).trim();
+      if (role && spec) {
+        voices[role] = spec;
+      }
+    }
+  }
+  return voices;
+}
+
 export function parseStudioScript(
   markdown: string,
   fallbackSlug = "product-video",
@@ -271,7 +338,7 @@ export function parseStudioScript(
   let title = "Product Video";
   let currentSection = "header";
 
-  const narrationMap = new Map<string, string>();
+  const turnsByScene = new Map<string, StudioNarrationTurn[]>();
   const sceneRows: Array<{
     id: string;
     startRaw: string;
@@ -281,6 +348,7 @@ export function parseStudioScript(
   }> = [];
   const soundCues: StudioSoundCue[] = [];
   const captionFixes: Array<[string, string]> = [];
+  const pronunciations: Record<string, string> = {};
   const emphasis: string[] = [];
 
   for (const rawLine of lines) {
@@ -307,9 +375,15 @@ export function parseStudioScript(
     }
 
     if (currentSection === "narration") {
-      const nar = line.match(/^[-*]\s*([A-Za-z0-9_-]+)\s*:\s*(.+)$/);
-      if (nar) {
-        narrationMap.set((nar[1] ?? "").trim(), (nar[2] ?? "").trim());
+      if (line.startsWith("-") || line.startsWith("*")) {
+        const preliminaryCount =
+          [...turnsByScene.values()].reduce((acc, v) => acc + v.length, 0) + 1;
+        const turn = parseNarrationLine(line, preliminaryCount);
+        if (turn) {
+          const list = turnsByScene.get(turn.sceneId) ?? [];
+          list.push({ ...turn, id: `${turn.sceneId}-t${list.length + 1}` });
+          turnsByScene.set(turn.sceneId, list);
+        }
       }
       continue;
     }
@@ -349,6 +423,14 @@ export function parseStudioScript(
       continue;
     }
 
+    if (currentSection === "pronunciation" || currentSection === "pronunciations") {
+      const pMatch = line.match(/^[-*]\s*(.+?)\s*->\s*(.+)$/);
+      if (pMatch?.[1] && pMatch[2]) {
+        pronunciations[pMatch[1].trim()] = pMatch[2].trim();
+      }
+      continue;
+    }
+
     if (currentSection === "emphasis") {
       const em = line.replace(/^[-*]\s*/, "").trim();
       if (em) emphasis.push(em);
@@ -384,10 +466,14 @@ export function parseStudioScript(
   const musicLevelRaw = Number(headers.get("music level") ?? "-19");
   const captionsRaw = (headers.get("captions") ?? "auto").toLowerCase();
   const sfxRaw = (headers.get("sound effects") ?? "on").toLowerCase();
+  const allowFallbackRaw = (headers.get("allow locale fallback") ?? "false").toLowerCase();
+  const voices = parseVoicesHeader(headers.get("voices"));
+  const primaryVoice = headers.get("voice") ?? voices.narrator ?? "kokoro:af_heart";
 
   const scenes: StudioSceneSpec[] = sceneRows.map((row) => {
     const startInfo = parseTimeCell(row.startRaw);
     const endInfo = parseTimeCell(row.endRaw);
+    const turns = turnsByScene.get(row.id) ?? [];
     return {
       id: row.id,
       startSec: startInfo.sec,
@@ -395,7 +481,8 @@ export function parseStudioScript(
       autoDurationSec: endInfo.autoDurationSec ?? startInfo.autoDurationSec,
       visual: parseVisualDirective(row.visualRaw),
       note: row.note,
-      narrationText: narrationMap.get(row.id) ?? "",
+      narrationText: turns.map((t) => t.text).join(" "),
+      turns,
     };
   });
 
@@ -408,9 +495,13 @@ export function parseStudioScript(
     brandPresetOrPath: headers.get("brand") ?? headers.get("style") ?? "studio-dark",
     maxDurationSec: Number.isFinite(maxDurRaw) && maxDurRaw > 0 ? maxDurRaw : 120,
     fps: Number.isFinite(fpsRaw) && fpsRaw > 0 ? fpsRaw : 30,
-    voice: headers.get("voice") ?? "kokoro:af_heart",
+    voice: primaryVoice,
+    voices,
     voiceSpeed: Number.isFinite(speedRaw) ? speedRaw : 1,
     locale: headers.get("locale") ?? "en-US",
+    allowLocaleFallback:
+      allowFallbackRaw === "true" || allowFallbackRaw === "on" || allowFallbackRaw === "yes",
+    pronunciations,
     captions: captionsRaw === "on" || captionsRaw === "off" ? captionsRaw : "auto",
     music: headers.get("music") ?? "synth:clean",
     musicLevelDb: Number.isFinite(musicLevelRaw) ? musicLevelRaw : -19,

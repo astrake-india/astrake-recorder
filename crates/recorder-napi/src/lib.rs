@@ -181,8 +181,10 @@ pub struct SynthesizeSpeechJsOptions {
     pub models_dir: Option<String>,
     pub model_path: Option<String>,
     pub voices_path: Option<String>,
+    pub tokenizer_path: Option<String>,
     pub ort_dylib_path: Option<String>,
     pub allow_fallback: Option<bool>,
+    pub pronunciation_overrides: Option<HashMap<String, String>>,
 }
 
 #[napi(object)]
@@ -206,6 +208,7 @@ pub struct AlignCaptionsJsOptions {
     pub models_dir: Option<String>,
     pub encoder_model_path: Option<String>,
     pub decoder_model_path: Option<String>,
+    pub tokenizer_path: Option<String>,
     pub ort_dylib_path: Option<String>,
     pub allow_fallback: Option<bool>,
 }
@@ -227,6 +230,8 @@ pub struct MixNarrationCueJsInput {
     pub audio_path: Option<String>,
     pub wav_bytes: Option<Buffer>,
     pub gain_db: Option<f64>,
+    pub ducks_bgm: Option<bool>,
+    pub role: Option<String>,
 }
 
 #[napi(object)]
@@ -240,6 +245,7 @@ pub struct MixAudioTrackJsOptions {
     pub target_lufs: Option<f64>,
     pub bgm_base_gain_db: Option<f64>,
     pub bgm_duck_db: Option<f64>,
+    pub true_peak_ceiling_db: Option<f64>,
     pub min_duration_ms: Option<f64>,
 }
 
@@ -298,6 +304,7 @@ pub struct MixAudioTrackJsResult {
     pub duration_ms: f64,
     pub integrated_lufs: f64,
     pub peak_dbfs: f64,
+    pub true_peak_dbfs: f64,
     pub speech_windows: Vec<SpeechWindowJs>,
 }
 
@@ -794,15 +801,24 @@ impl Task for SynthesizeSpeechTask {
     fn compute(&mut self) -> Result<Self::Output> {
         let mut cfg = KokoroTtsConfig::default();
         if let Some(dir) = self.opts.models_dir.as_deref() {
-            let base = Path::new(dir).join("kokoro-82m-q8");
+            let dir_path = PathBuf::from(dir);
+            let base = dir_path.join("kokoro-82m-q8");
+            cfg.models_dir = Some(dir_path);
             cfg.model_path = Some(base.join("kokoro-v1.0.int8.onnx"));
             cfg.voices_path = Some(base.join("voices-v1.0.bin"));
+            cfg.tokenizer_path = Some(base.join("tokenizer.json"));
         }
         if let Some(mp) = self.opts.model_path.as_deref() {
             cfg.model_path = Some(PathBuf::from(mp));
         }
         if let Some(vp) = self.opts.voices_path.as_deref() {
             cfg.voices_path = Some(PathBuf::from(vp));
+        }
+        if let Some(tp) = self.opts.tokenizer_path.as_deref() {
+            cfg.tokenizer_path = Some(PathBuf::from(tp));
+        }
+        if let Some(ov) = self.opts.pronunciation_overrides.as_ref() {
+            cfg.pronunciation_overrides = ov.clone();
         }
         if let Some(ort) = self.opts.ort_dylib_path.as_deref() {
             cfg.ort_dylib_path = Some(PathBuf::from(ort));
@@ -946,12 +962,16 @@ pub fn align_captions(options: AlignCaptionsJsOptions) -> AsyncTask<AlignCaption
         let base = Path::new(dir).join("moonshine-base-en");
         cfg.encoder_model_path = Some(base.join("encoder_model.onnx"));
         cfg.decoder_model_path = Some(base.join("decoder_model_merged.onnx"));
+        cfg.tokenizer_path = Some(base.join("tokenizer.json"));
     }
     if let Some(enc) = options.encoder_model_path.as_deref() {
         cfg.encoder_model_path = Some(PathBuf::from(enc));
     }
     if let Some(dec) = options.decoder_model_path.as_deref() {
         cfg.decoder_model_path = Some(PathBuf::from(dec));
+    }
+    if let Some(tok) = options.tokenizer_path.as_deref() {
+        cfg.tokenizer_path = Some(PathBuf::from(tok));
     }
     if let Some(ort) = options.ort_dylib_path.as_deref() {
         cfg.ort_dylib_path = Some(PathBuf::from(ort));
@@ -975,6 +995,8 @@ struct OwnedMixCue {
     audio_path: Option<String>,
     wav_bytes: Option<Vec<u8>>,
     gain_db: f32,
+    ducks_bgm: bool,
+    role: Option<String>,
 }
 
 pub struct MixAudioTrackTask {
@@ -1009,6 +1031,8 @@ impl Task for MixAudioTrackTask {
                 start_ms: cue.start_ms,
                 audio,
                 gain_db: cue.gain_db,
+                ducks_bgm: cue.ducks_bgm,
+                role: cue.role.clone(),
             });
         }
 
@@ -1039,6 +1063,7 @@ impl Task for MixAudioTrackTask {
             duration_ms: mixed.audio.duration_ms(),
             integrated_lufs: mixed.integrated_lufs,
             peak_dbfs: mixed.peak_dbfs,
+            true_peak_dbfs: mixed.true_peak_dbfs,
             speech_windows: mixed
                 .speech_windows
                 .into_iter()
@@ -1074,17 +1099,28 @@ pub fn mix_audio_track(options: MixAudioTrackJsOptions) -> AsyncTask<MixAudioTra
     if let Some(duck_db) = options.bgm_duck_db {
         cfg.bgm_duck_db = duck_db as f32;
     }
+    if let Some(tp_db) = options.true_peak_ceiling_db {
+        cfg.true_peak_ceiling_db = tp_db;
+    }
     cfg.min_duration_ms = options.min_duration_ms;
 
     let cues = options
         .cues
         .into_iter()
-        .map(|c| OwnedMixCue {
-            id: c.id,
-            start_ms: c.start_ms,
-            audio_path: c.audio_path,
-            wav_bytes: c.wav_bytes.map(|b| b.to_vec()),
-            gain_db: c.gain_db.unwrap_or(0.0) as f32,
+        .map(|c| {
+            let default_ducks = !c
+                .role
+                .as_deref()
+                .is_some_and(|r| r.eq_ignore_ascii_case("sfx"));
+            OwnedMixCue {
+                id: c.id,
+                start_ms: c.start_ms,
+                audio_path: c.audio_path,
+                wav_bytes: c.wav_bytes.map(|b| b.to_vec()),
+                gain_db: c.gain_db.unwrap_or(0.0) as f32,
+                ducks_bgm: c.ducks_bgm.unwrap_or(default_ducks),
+                role: c.role,
+            }
         })
         .collect();
 

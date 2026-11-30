@@ -116,6 +116,8 @@ export {
   ElevenLabsTtsProvider,
   GeminiLyriaMusicProvider,
   GeminiTtsProvider,
+  KOKORO_STARTER_VOICES,
+  KOKORO_VOICE_IDS,
   LocalKokoroTtsProvider,
   LocalMoonshineAsrProvider,
   ModelManager,
@@ -123,6 +125,7 @@ export {
   resolveLocalizedCues,
   resolveModelsDir,
   resolveTtsProvider,
+  validateTtsLocale,
 } from "@astrake/recorder-ai";
 
 export {
@@ -148,6 +151,7 @@ export {
   type StudioAspect,
   type StudioBrandTheme,
   type StudioMode,
+  type StudioNarrationTurn,
   type StudioPreviewOptions,
   type StudioPreviewResult,
   type StudioProjectSpec,

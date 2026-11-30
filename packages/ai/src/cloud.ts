@@ -98,6 +98,61 @@ function estimateWordTimings(text: string, totalDurationMs: number): FSceneWordT
   });
 }
 
+export const CLOUD_TTS_SUPPORTED_LOCALES = [
+  "en-US",
+  "en-GB",
+  "en-IN",
+  "hi-IN",
+  "bn-IN",
+  "ta-IN",
+  "te-IN",
+  "mr-IN",
+  "gu-IN",
+  "kn-IN",
+  "ml-IN",
+  "es-ES",
+  "fr-FR",
+  "de-DE",
+  "it-IT",
+  "pt-BR",
+  "ja-JP",
+  "ko-KR",
+  "zh-CN",
+] as const;
+
+export interface ValidateTtsLocaleOptions {
+  readonly allowFallback?: boolean;
+}
+
+export interface ValidateTtsLocaleResult {
+  readonly supported: boolean;
+  readonly warning?: string;
+}
+
+export function validateTtsLocale(
+  provider: TtsProvider,
+  locale: string,
+  options: ValidateTtsLocaleOptions = {},
+): ValidateTtsLocaleResult {
+  const normalized = locale.trim().toLowerCase();
+  const baseLang = normalized.split("-")[0] ?? normalized;
+  const supportedNorms = provider.supportedLocales.map((l) => l.toLowerCase());
+  const exactMatch = supportedNorms.includes(normalized);
+  const langPrefixMatch =
+    !provider.isLocal && supportedNorms.some((l) => l.split("-")[0] === baseLang);
+
+  if (exactMatch || langPrefixMatch) {
+    return { supported: true };
+  }
+
+  const message = `TTS provider "${provider.id}" (${provider.name}) does not support locale "${locale}". Supported locales: ${provider.supportedLocales.join(", ")}. Use a multilingual cloud provider (gemini:Kore, elevenlabs:<voiceId>, openai:alloy) or pass allowFallback (--allow-locale-fallback / Allow locale fallback: true).`;
+
+  if (options.allowFallback) {
+    return { supported: false, warning: message };
+  }
+  throw new Error(message);
+}
+
 export interface GeminiTtsOptions extends CloudProviderCommonOptions {
   readonly model?: string;
   readonly defaultVoice?: string;
@@ -107,16 +162,7 @@ export class GeminiTtsProvider implements TtsProvider {
   public readonly id = "gemini-tts";
   public readonly name = "Google Gemini TTS (Cloud)";
   public readonly isLocal = false;
-  public readonly supportedLocales = [
-    "en-US",
-    "en-GB",
-    "es-ES",
-    "fr-FR",
-    "hi-IN",
-    "ja-JP",
-    "pt-BR",
-    "de-DE",
-  ] as const;
+  public readonly supportedLocales = CLOUD_TTS_SUPPORTED_LOCALES;
 
   private readonly apiKey?: string;
   private readonly baseUrl: string;
@@ -288,14 +334,7 @@ export class ElevenLabsTtsProvider implements TtsProvider {
   public readonly id = "elevenlabs-tts";
   public readonly name = "ElevenLabs TTS (Cloud)";
   public readonly isLocal = false;
-  public readonly supportedLocales = [
-    "en-US",
-    "en-GB",
-    "es-ES",
-    "fr-FR",
-    "de-DE",
-    "hi-IN",
-  ] as const;
+  public readonly supportedLocales = CLOUD_TTS_SUPPORTED_LOCALES;
 
   private readonly apiKey?: string;
   private readonly baseUrl: string;
@@ -371,14 +410,7 @@ export class OpenAiTtsProvider implements TtsProvider {
   public readonly id = "openai-tts";
   public readonly name = "OpenAI TTS (Cloud)";
   public readonly isLocal = false;
-  public readonly supportedLocales = [
-    "en-US",
-    "en-GB",
-    "es-ES",
-    "fr-FR",
-    "de-DE",
-    "hi-IN",
-  ] as const;
+  public readonly supportedLocales = CLOUD_TTS_SUPPORTED_LOCALES;
 
   private readonly apiKey?: string;
   private readonly baseUrl: string;

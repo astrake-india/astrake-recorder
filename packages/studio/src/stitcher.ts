@@ -1,9 +1,11 @@
 import fs from "node:fs";
 import path from "node:path";
 import { readFSceneBundle, writeFSceneBundle } from "@astrake/recorder-capture-web";
+import type { TimeStretchPlan } from "@astrake/recorder-native-bridge";
 import {
   FSCENE_SCHEMA_VERSION,
   type FSceneActionEvent,
+  type FSceneAudioTrack,
   type FSceneCaptionSegment,
   type FSceneDomSnapshot,
   type FSceneFrameEntry,
@@ -19,6 +21,8 @@ export interface StitchBeatInput {
   readonly id: string;
   readonly sceneDir: string;
   readonly label?: string;
+  readonly minDurationMs?: number;
+  readonly stretchPlan?: TimeStretchPlan;
 }
 
 export interface StitchedBeatSpan {
@@ -58,8 +62,10 @@ export async function stitchFSceneBundles(options: {
   const allKeystrokes: FSceneKeystrokeEvent[] = [];
   const allDomRects: FSceneDomSnapshot[] = [];
   const allCues: FSceneNarrationCue[] = [];
+  const allAudioTracks: FSceneAudioTrack[] = [];
   const allCaptions: Record<string, FSceneCaptionSegment[]> = {};
   const spans: StitchedBeatSpan[] = [];
+  const outAudioDir = path.join(outDir, "audio");
 
   let cursorMs = 0;
   let frameIndex = 0;
@@ -72,7 +78,13 @@ export async function stitchFSceneBundles(options: {
     const beat = options.beats[b];
     if (!beat) continue;
     const bundle = await readFSceneBundle(beat.sceneDir);
-    const beatDuration = Math.max(200, bundle.manifest.durationMs);
+    const rawDuration = Math.max(200, bundle.manifest.durationMs);
+    const plan = beat.stretchPlan;
+    const beatDuration = Math.max(
+      rawDuration,
+      beat.minDurationMs ?? 0,
+      plan?.stretchedDurationMs ?? 0,
+    );
     if (b === 0) {
       primaryViewport = { ...bundle.manifest.viewport };
       nominalFps = options.fps ?? bundle.manifest.nominalFps;
@@ -82,30 +94,120 @@ export async function stitchFSceneBundles(options: {
       targetUrl = bundle.manifest.target.url;
     }
 
-    for (const frame of bundle.manifest.frames) {
-      const srcFile = path.resolve(beat.sceneDir, frame.path);
-      if (!fs.existsSync(srcFile)) continue;
-      const ext = path.extname(srcFile) || `.${frame.format}`;
+    const playbackSegs = plan ? plan.segments.filter((s) => s.kind === "playback") : [];
+    const idleHoldSegs = plan ? plan.segments.filter((s) => s.kind === "idle-hold") : [];
+    const mapBeatMs = (srcMs: number): number => {
+      if (playbackSegs.length === 0) return srcMs;
+      for (const seg of playbackSegs) {
+        if (srcMs <= seg.sourceEndMs + 0.01) {
+          return seg.outputStartMs + Math.max(0, srcMs - seg.sourceStartMs);
+        }
+      }
+      const lastSeg = playbackSegs[playbackSegs.length - 1];
+      if (!lastSeg) return srcMs;
+      return lastSeg.outputEndMs + Math.max(0, srcMs - lastSeg.sourceEndMs);
+    };
+
+    const beatNominalFps = Math.max(1, bundle.manifest.nominalFps || nominalFps);
+    const holdStepMs = 1000 / beatNominalFps;
+    const sortedFrames = [...bundle.manifest.frames].sort((a, c) => a.timestampMs - c.timestampMs);
+
+    const copyFrameAt = (srcFrame: FSceneFrameEntry, localTsMs: number): void => {
+      const srcFile = path.resolve(beat.sceneDir, srcFrame.path);
+      if (!fs.existsSync(srcFile)) return;
+      const ext = path.extname(srcFile) || `.${srcFrame.format}`;
       const dstName = `frame-${String(frameIndex).padStart(6, "0")}${ext}`;
       const dstFile = path.join(outFramesDir, dstName);
       fs.copyFileSync(srcFile, dstFile);
       allFrames.push({
         index: frameIndex,
-        timestampMs: Math.round((cursorMs + frame.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + localTsMs) * 1000) / 1000,
         path: `frames/${dstName}`,
-        format: frame.format,
-        width: frame.width,
-        height: frame.height,
-        byteSize: frame.byteSize ?? fs.statSync(dstFile).size,
+        format: srcFrame.format,
+        width: srcFrame.width,
+        height: srcFrame.height,
+        byteSize: srcFrame.byteSize ?? fs.statSync(dstFile).size,
         monotonicSeq: frameIndex,
       });
       frameIndex++;
+    };
+
+    const findFrameAtOrBefore = (srcMs: number): FSceneFrameEntry | undefined => {
+      let chosen = sortedFrames[0];
+      for (const f of sortedFrames) {
+        if (f.timestampMs <= srcMs + 0.5) {
+          chosen = f;
+        } else {
+          break;
+        }
+      }
+      return chosen;
+    };
+
+    const pendingHolds = [...idleHoldSegs];
+    for (const frame of sortedFrames) {
+      while (pendingHolds[0] && frame.timestampMs > pendingHolds[0].sourceStartMs + 0.5) {
+        const hold = pendingHolds.shift();
+        if (!hold) break;
+        const holdFrame = findFrameAtOrBefore(hold.sourceStartMs) ?? frame;
+        for (
+          let ts = hold.outputStartMs + holdStepMs;
+          ts < hold.outputEndMs - 0.5;
+          ts += holdStepMs
+        ) {
+          copyFrameAt(holdFrame, ts);
+        }
+      }
+      copyFrameAt(frame, mapBeatMs(frame.timestampMs));
+    }
+    for (const hold of pendingHolds) {
+      const holdFrame = findFrameAtOrBefore(hold.sourceStartMs) ?? sortedFrames.at(-1);
+      if (!holdFrame) continue;
+      for (
+        let ts = hold.outputStartMs + holdStepMs;
+        ts < hold.outputEndMs - 0.5;
+        ts += holdStepMs
+      ) {
+        copyFrameAt(holdFrame, ts);
+      }
+    }
+
+    const preTailEndMs = Math.max(rawDuration, plan?.stretchedDurationMs ?? 0);
+    const lastFrame = sortedFrames.at(-1);
+    if (lastFrame && beatDuration > preTailEndMs + 40) {
+      for (let ts = preTailEndMs + holdStepMs; ts <= beatDuration + 0.5; ts += holdStepMs) {
+        copyFrameAt(lastFrame, Math.min(beatDuration, ts));
+      }
+      if (beatDuration - preTailEndMs > 1500) {
+        allActions.push({
+          id: `${beat.id}-tail-hold`,
+          timestampMs: Math.round((cursorMs + preTailEndMs) * 1000) / 1000,
+          endTimestampMs: Math.round((cursorMs + beatDuration) * 1000) / 1000,
+          type: "wait",
+          label: "Idle hold",
+          metadata: { idleHold: true },
+        });
+      }
+    }
+
+    for (let hIdx = 0; hIdx < idleHoldSegs.length; hIdx++) {
+      const hold = idleHoldSegs[hIdx];
+      if (hold && hold.outputEndMs - hold.outputStartMs > 1500) {
+        allActions.push({
+          id: `${beat.id}-hold-${hIdx + 1}`,
+          timestampMs: Math.round((cursorMs + hold.outputStartMs) * 1000) / 1000,
+          endTimestampMs: Math.round((cursorMs + hold.outputEndMs) * 1000) / 1000,
+          type: "wait",
+          label: "Idle hold",
+          metadata: { idleHold: true, holdCueId: hold.holdCueId },
+        });
+      }
     }
 
     for (const p of bundle.timeline.pointerSamples) {
       allPointers.push({
         ...p,
-        timestampMs: Math.round((cursorMs + p.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + mapBeatMs(p.timestampMs)) * 1000) / 1000,
       });
     }
 
@@ -124,25 +226,29 @@ export async function stitchFSceneBundles(options: {
       allActions.push({
         ...act,
         id: `${beat.id}-${act.id}`,
-        timestampMs: Math.round((cursorMs + act.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + mapBeatMs(act.timestampMs)) * 1000) / 1000,
         endTimestampMs:
           act.endTimestampMs !== undefined
-            ? Math.round((cursorMs + act.endTimestampMs) * 1000) / 1000
+            ? Math.round((cursorMs + mapBeatMs(act.endTimestampMs)) * 1000) / 1000
             : undefined,
+        metadata: {
+          ...(act.metadata ?? {}),
+          actionId: typeof act.metadata?.actionId === "string" ? act.metadata.actionId : act.id,
+        },
       });
     }
 
     for (const key of bundle.timeline.keystrokes) {
       allKeystrokes.push({
         ...key,
-        timestampMs: Math.round((cursorMs + key.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + mapBeatMs(key.timestampMs)) * 1000) / 1000,
       });
     }
 
     for (const dom of bundle.timeline.domRects) {
       allDomRects.push({
         ...dom,
-        timestampMs: Math.round((cursorMs + dom.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + mapBeatMs(dom.timestampMs)) * 1000) / 1000,
       });
     }
 
@@ -150,10 +256,10 @@ export async function stitchFSceneBundles(options: {
       allCues.push({
         ...cue,
         id: `${beat.id}-${cue.id}`,
-        timestampMs: Math.round((cursorMs + cue.timestampMs) * 1000) / 1000,
+        timestampMs: Math.round((cursorMs + mapBeatMs(cue.timestampMs)) * 1000) / 1000,
         endTimestampMs:
           cue.endTimestampMs !== undefined
-            ? Math.round((cursorMs + cue.endTimestampMs) * 1000) / 1000
+            ? Math.round((cursorMs + mapBeatMs(cue.endTimestampMs)) * 1000) / 1000
             : undefined,
         actionEventId: cue.actionEventId ? `${beat.id}-${cue.actionEventId}` : undefined,
       });
@@ -165,16 +271,31 @@ export async function stitchFSceneBundles(options: {
         bucket.push({
           ...seg,
           id: `${beat.id}-${seg.id}`,
-          startMs: Math.round((cursorMs + seg.startMs) * 1000) / 1000,
-          endMs: Math.round((cursorMs + seg.endMs) * 1000) / 1000,
+          startMs: Math.round((cursorMs + mapBeatMs(seg.startMs)) * 1000) / 1000,
+          endMs: Math.round((cursorMs + mapBeatMs(seg.endMs)) * 1000) / 1000,
           words: seg.words?.map((w) => ({
             ...w,
-            startMs: Math.round((cursorMs + w.startMs) * 1000) / 1000,
-            endMs: Math.round((cursorMs + w.endMs) * 1000) / 1000,
+            startMs: Math.round((cursorMs + mapBeatMs(w.startMs)) * 1000) / 1000,
+            endMs: Math.round((cursorMs + mapBeatMs(w.endMs)) * 1000) / 1000,
           })),
         });
       }
       allCaptions[locale] = bucket;
+    }
+
+    for (const track of bundle.manifest.tracks.audio) {
+      const srcAudio = path.resolve(beat.sceneDir, track.path);
+      if (!fs.existsSync(srcAudio)) continue;
+      fs.mkdirSync(outAudioDir, { recursive: true });
+      const dstName = `${beat.id}-${path.basename(srcAudio)}`;
+      const dstAudio = path.join(outAudioDir, dstName);
+      fs.copyFileSync(srcAudio, dstAudio);
+      allAudioTracks.push({
+        ...track,
+        id: `${beat.id}-${track.id}`,
+        path: `audio/${dstName}`,
+        startMs: Math.round((cursorMs + mapBeatMs(track.startMs ?? 0)) * 1000) / 1000,
+      });
     }
 
     const startMs = cursorMs;
@@ -205,7 +326,7 @@ export async function stitchFSceneBundles(options: {
     frames: allFrames,
     tracks: {
       timeline: "timeline.json",
-      audio: [],
+      audio: allAudioTracks,
       captions: [],
     },
   };
